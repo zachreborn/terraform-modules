@@ -23,8 +23,8 @@ mock_provider "aws" {
 }
 
 # Valid baseline: a WebACL with an IP set and a single IP-set-reference rule.
-run "plan_succeeds_with_baseline_acl" {
-  command = plan
+run "baseline_acl_outputs" {
+  command = apply
 
   variables {
     name = "example-acl"
@@ -66,7 +66,7 @@ run "plan_succeeds_with_baseline_acl" {
   }
 
   assert {
-    condition     = length(aws_wafv2_web_acl_rule.this) == 1
+    condition     = length(aws_wafv2_web_acl.this.rule) == 1
     error_message = "Expected exactly one rule to be created."
   }
 
