@@ -7,6 +7,7 @@ variable "backup_tiers" {
     description              = string
     copy_to_dr               = bool
     vault_min_retention_days = optional(number, 30)
+    dr_max_retention_days    = optional(number, null)
     rules = list(object({
       name                      = string
       schedule                  = string
@@ -16,15 +17,18 @@ variable "backup_tiers" {
       completion_window_minutes = optional(number, 1440)
       central_delete_after_days = number
       central_cold_after_days   = optional(number, null)
+      local_delete_after_days   = optional(number, null)
+      dr_copy                   = optional(bool, true)
+      dr_delete_after_days      = optional(number, null)
     }))
   }))
   description = <<-EOT
     (Required) The single source of truth for the tiered backup model. A map keyed by tier
     identifier (the value written to the `backup-tier` tag, e.g. "1".."4" or "xs".."xl"). Each
     tier declares its central copy/DR behavior, the Vault Lock retention floor for its prod_region
-    central vaults, and an ordered list of backup rules. Local staging retention is the same for every
-    tier and is set by staging_retention_days. The module derives the org BACKUP_POLICY and the
-    central vault set entirely from this map: add a tier by adding a key, change a dimension by
+    central vaults, the maximum retention of its DR vault (dr_max_retention_days, null =
+    dr_retention_days), and an ordered list of backup rules. The module derives the org
+    BACKUP_POLICY and the central vault set entirely from this map: add a tier by adding a key, change a dimension by
     editing one place. Tier keys are arbitrary strings and become the `backup-tier` tag value.
 
     Per-rule fields:
@@ -38,6 +42,12 @@ variable "backup_tiers" {
       central_delete_after_days - immutable central copy retention.
       central_cold_after_days   - Glacier-class transition for the central copy (null = none). AWS
                                   requires central_delete_after_days >= central_cold_after_days + 90.
+      local_delete_after_days   - local staging retention for this rule (null = staging_retention_days).
+                                  When rules' start windows overlap, AWS Backup runs only the rule with
+                                  the longest local retention, so this also sets rule priority.
+      dr_copy                   - copy into the DR vault when the tier has copy_to_dr.
+      dr_delete_after_days      - DR copy retention (null = dr_retention_days). Must be between
+                                  dr_retention_days and the tier's DR vault maximum.
   EOT
 
   validation {
@@ -58,11 +68,21 @@ variable "backup_tiers" {
     ]))
     error_message = "vault_min_retention_days for each tier must be <= the shortest central_delete_after_days of its rules, so locked vaults never block scheduled expiry."
   }
+
+  validation {
+    condition = alltrue(flatten([
+      for tkey, tier in var.backup_tiers : [
+        for rule in tier.rules :
+        rule.local_delete_after_days == null ? true : rule.local_delete_after_days >= 1
+      ]
+    ]))
+    error_message = "local_delete_after_days must be at least 1."
+  }
 }
 
 variable "staging_retention_days" {
   type        = number
-  description = "(Optional) Days every recovery point is kept in the member account's local staging vault, for all tiers and rules. Must equal the staging vault's Vault Lock minimum retention set in the aws_backup_member module, or backup jobs fail the lock check."
+  description = "(Optional) Days a recovery point is kept in the member account's local staging vault, for every rule that doesn't set local_delete_after_days. It is also the floor for local_delete_after_days. Must equal the staging vault's Vault Lock minimum retention set in the aws_backup_member module, or backup jobs fail the lock check."
   default     = 10
   validation {
     condition     = var.staging_retention_days >= 1 && var.staging_retention_days <= 35
@@ -219,7 +239,7 @@ variable "changeable_for_days" {
 
 variable "dr_retention_days" {
   type        = number
-  description = "(Optional) Retention, in days, for every copy in the DR-region logically air-gapped vaults, across all copy_to_dr tiers. Also sets each DR vault's min and max retention. DR copies stay in warm storage."
+  description = "(Optional) Retention, in days, for DR-region copies from rules that don't set dr_delete_after_days. Also sets each DR vault's min retention, and its max retention unless the tier sets dr_max_retention_days. DR copies stay in warm storage."
   default     = 30
   validation {
     condition     = var.dr_retention_days >= 7

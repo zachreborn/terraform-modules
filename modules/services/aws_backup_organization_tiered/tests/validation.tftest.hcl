@@ -224,3 +224,39 @@ run "rejects_audit_manager_without_report_bucket" {
 # make `tofu test` pass. A validation test that unexpectedly fails means either the
 # `validation {}` block in variables.tf has a bug or the test's inputs are wrong — find and
 # fix the root cause, then re-run `tofu test` until it passes for the right reason.
+
+run "rejects_dr_delete_above_dr_max" {
+  command = plan
+
+  variables {
+    backup_tiers = {
+      "1" = {
+        description = "Critical"
+        copy_to_dr  = true
+        rules = [
+          { name = "daily", schedule = "cron(0 5 * * ? *)", central_delete_after_days = 30, dr_delete_after_days = 60 },
+        ]
+      }
+    }
+  }
+
+  expect_failures = [aws_organizations_policy.tiered_backup]
+}
+
+run "rejects_local_delete_below_staging_retention" {
+  command = plan
+
+  variables {
+    backup_tiers = {
+      "1" = {
+        description = "Critical"
+        copy_to_dr  = false
+        rules = [
+          { name = "daily", schedule = "cron(0 5 * * ? *)", central_delete_after_days = 30, local_delete_after_days = 5 },
+        ]
+      }
+    }
+  }
+
+  expect_failures = [aws_organizations_policy.tiered_backup]
+}

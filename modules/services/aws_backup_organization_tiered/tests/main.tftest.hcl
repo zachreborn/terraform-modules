@@ -539,3 +539,48 @@ run "wiring" {
 # Do NOT weaken these assertions (or any you add) to force a pass. If a `run` block fails,
 # treat it as a signal that the module code has a bug and fix the root cause in main.tf /
 # variables.tf / outputs.tf, then re-run `tofu test` until it passes for the right reason.
+
+run "per_rule_retention_and_dr" {
+  command = plan
+
+  variables {
+    backup_tiers = {
+      "1" = {
+        description              = "Mission Critical"
+        copy_to_dr               = true
+        vault_min_retention_days = 10
+        dr_max_retention_days    = 2555
+        rules = [
+          { name = "hourly", schedule = "cron(0 * ? * * *)", local_delete_after_days = 10, central_delete_after_days = 10, dr_copy = false },
+          { name = "daily", schedule = "cron(0 6 ? * * *)", local_delete_after_days = 11, central_delete_after_days = 30 },
+          { name = "yearly", schedule = "cron(0 8 1 1 ? *)", local_delete_after_days = 13, central_delete_after_days = 2555, central_cold_after_days = 90, dr_delete_after_days = 2555 },
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition     = jsondecode(output.backup_policy_json).plans["tiered-backup-tier-1"].rules["hourly"].lifecycle.delete_after_days["@@assign"] == "10" && jsondecode(output.backup_policy_json).plans["tiered-backup-tier-1"].rules["yearly"].lifecycle.delete_after_days["@@assign"] == "13"
+    error_message = "local_delete_after_days should set each rule's staging lifecycle."
+  }
+
+  assert {
+    condition     = keys(jsondecode(output.backup_policy_json).plans["tiered-backup-tier-1"].rules["hourly"].copy_actions) == ["arn:aws:backup:us-west-2:222222222222:backup-vault:central-vault-1"]
+    error_message = "dr_copy = false should leave only the prod_region copy."
+  }
+
+  assert {
+    condition     = jsondecode(output.backup_policy_json).plans["tiered-backup-tier-1"].rules["daily"].copy_actions["arn:aws:backup:us-east-2:222222222222:backup-vault:central-vault-1"].lifecycle.delete_after_days["@@assign"] == "30"
+    error_message = "DR copies without dr_delete_after_days should use dr_retention_days."
+  }
+
+  assert {
+    condition     = jsondecode(output.backup_policy_json).plans["tiered-backup-tier-1"].rules["yearly"].copy_actions["arn:aws:backup:us-east-2:222222222222:backup-vault:central-vault-1"].lifecycle.delete_after_days["@@assign"] == "2555"
+    error_message = "dr_delete_after_days should set the DR copy lifecycle."
+  }
+
+  assert {
+    condition     = aws_backup_logically_air_gapped_vault.central_dr["1"].max_retention_days == 2555 && aws_backup_logically_air_gapped_vault.central_dr["1"].min_retention_days == 30
+    error_message = "DR vault should lock at min dr_retention_days and max dr_max_retention_days."
+  }
+}
