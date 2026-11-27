@@ -71,7 +71,7 @@ It produces three things from a single `backup_tiers` map (the source of truth):
    **Vault Lock** set by `vault_lock_mode`.
 3. **Logically air-gapped central vaults** (`central-vault-<tier>`) in `dr_region` for `copy_to_dr`
    tiers. These are always compliance-locked, encrypted with a customer-managed KMS key, and keep
-   every copy for `dr_retention_days`. They are shared with `target_ou_ids` through AWS RAM, so
+   each copy for the rule's `dr_delete_after_days` (default `dr_retention_days`). They are shared with `target_ou_ids` through AWS RAM, so
    member accounts restore from them directly.
 
 The per-account static footprint (the `backup-staging` vault + the backup service role) is **not**
@@ -116,12 +116,15 @@ module "tiered_backup" {
 
   backup_tiers = {
     "1" = {
-      description = "Mission Critical"
-      copy_to_dr  = true
+      description              = "Mission Critical"
+      copy_to_dr               = true
+      vault_min_retention_days = 10
+      dr_max_retention_days    = 2555
       rules = [
-        { name = "daily", schedule = "cron(0 6 ? * * *)", central_delete_after_days = 30 },
-        { name = "monthly", schedule = "cron(0 7 1 * ? *)", central_delete_after_days = 730, central_cold_after_days = 30 },
-        { name = "yearly", schedule = "cron(0 8 1 1 ? *)", central_delete_after_days = 2555, central_cold_after_days = 90 },
+        { name = "hourly", schedule = "cron(0 * ? * * *)", local_delete_after_days = 10, central_delete_after_days = 10, dr_copy = false },
+        { name = "daily", schedule = "cron(0 6 ? * * *)", local_delete_after_days = 11, central_delete_after_days = 30, dr_delete_after_days = 30 },
+        { name = "monthly", schedule = "cron(0 7 1 * ? *)", local_delete_after_days = 12, central_delete_after_days = 730, central_cold_after_days = 30, dr_delete_after_days = 730 },
+        { name = "yearly", schedule = "cron(0 8 1 1 ? *)", local_delete_after_days = 13, central_delete_after_days = 2555, central_cold_after_days = 90, dr_delete_after_days = 2555 },
       ]
     }
     "4" = {
@@ -147,9 +150,10 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 - **Single source of truth.** All cadence/retention/copy behavior lives in `backup_tiers`. Add a
   tier → add a key; change a dimension → edit one place. None of this data reaches member accounts;
   it lives in the org policy.
-- **Staging vs central.** The local `backup-staging` vault (member-side) keeps every recovery point
-  for `staging_retention_days`, the same for all tiers, and is locked at that floor by
-  `aws_backup_member`. The two values must match. The central vaults hold the full retention. AWS
+- **Staging vs central.** The local `backup-staging` vault (member-side) keeps each recovery point
+  for the rule's `local_delete_after_days`, or `staging_retention_days` when unset.
+  `aws_backup_member` locks the vault at the `staging_retention_days` floor, so the two values must
+  match and no rule may go below it. The central vaults hold the full retention. AWS
   Backup always writes locally first, so the staging vault and role must pre-exist in every member
   account.
 - **Restore paths.** Recent recovery points restore in the member account from `backup-staging`.
@@ -157,8 +161,15 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
   staging vault with the `central_backup_role_name` role, then restored there, because AWS Backup
   cannot restore across accounts. Points in the `dr_region` air-gapped vaults restore directly from
   the member account through the RAM share.
-- **DR retention.** Every DR copy is kept for `dr_retention_days` (default 30) in warm storage,
-  whatever the rule's central retention. The DR vaults lock at exactly that value.
+- **Rule priority.** When the start windows of two rules overlap, AWS Backup runs only the rule with
+  the longer local retention. Give longer-held rules a larger `local_delete_after_days` (for
+  example hourly 10, daily 11, monthly 12, yearly 13) so a yearly run preempts a monthly one, and so
+  on. With equal local retention, a rule without copy actions can win and its copies never run.
+- **DR retention.** Each DR copy is kept in warm storage for the rule's `dr_delete_after_days`
+  (default `dr_retention_days`, 30). Set `dr_copy = false` to skip the DR copy for a rule. A DR vault
+  locks at min `dr_retention_days` and max `dr_max_retention_days` (default `dr_retention_days`).
+  Logically air-gapped vault retention can't change in place, so changing `dr_max_retention_days`
+  replaces the vault, which only succeeds while it holds no recovery points.
 - **RAM prerequisite.** `share_dr_vaults_with_target_ous` needs RAM sharing with AWS Organizations
   enabled in the management account.
 - **Vault Lock mode is parameterized.** `vault_lock_mode` defaults to `"none"`. `"governance"`
@@ -213,8 +224,8 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 
 | Name | Version |
 | ---- | ------- |
-| <a name="provider_aws.dr_region"></a> [aws.dr\_region](#provider\_aws.dr\_region) | >= 6.22.0 |
-| <a name="provider_aws.prod_region"></a> [aws.prod\_region](#provider\_aws.prod\_region) | >= 6.22.0 |
+| <a name="provider_aws.dr_region"></a> [aws.dr\_region](#provider\_aws.dr\_region) | 6.74.0 |
+| <a name="provider_aws.prod_region"></a> [aws.prod\_region](#provider\_aws.prod\_region) | 6.74.0 |
 
 ## Modules
 
@@ -248,7 +259,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_audit_report_s3_bucket_name"></a> [audit\_report\_s3\_bucket\_name](#input\_audit\_report\_s3\_bucket\_name) | (Optional) Name of an existing S3 bucket to deliver Audit Manager report plan output to. Required when enable\_audit\_manager = true. | `string` | `null` | no |
 | <a name="input_backup_role_name"></a> [backup\_role\_name](#input\_backup\_role\_name) | (Optional) Name of the IAM role AWS Backup assumes in each member account. Must match the role created by the aws\_backup\_member module. Referenced in selections via the $account policy token. | `string` | `"AWSBackupServiceRole"` | no |
-| <a name="input_backup_tiers"></a> [backup\_tiers](#input\_backup\_tiers) | (Required) The single source of truth for the tiered backup model. A map keyed by tier<br/>identifier (the value written to the `backup-tier` tag, e.g. "1".."4" or "xs".."xl"). Each<br/>tier declares its central copy/DR behavior, the Vault Lock retention floor for its prod\_region<br/>central vaults, and an ordered list of backup rules. Local staging retention is the same for every<br/>tier and is set by staging\_retention\_days. The module derives the org BACKUP\_POLICY and the<br/>central vault set entirely from this map: add a tier by adding a key, change a dimension by<br/>editing one place. Tier keys are arbitrary strings and become the `backup-tier` tag value.<br/><br/>Per-rule fields:<br/>  name                      - rule name (unique within the tier).<br/>  schedule                  - cron() expression. AWS Backup scheduled-snapshot floor is 1 hour.<br/>  continuous                - enable continuous backup / PITR (supported services only). PITR is<br/>                              local-staging only; copy\_actions are not emitted for continuous rules.<br/>  central\_copy              - copy the recovery point cross-account into the central vault(s).<br/>  start\_window\_minutes      - backup start window.<br/>  completion\_window\_minutes - backup completion window.<br/>  central\_delete\_after\_days - immutable central copy retention.<br/>  central\_cold\_after\_days   - Glacier-class transition for the central copy (null = none). AWS<br/>                              requires central\_delete\_after\_days >= central\_cold\_after\_days + 90. | <pre>map(object({<br/>    description              = string<br/>    copy_to_dr               = bool<br/>    vault_min_retention_days = optional(number, 30)<br/>    rules = list(object({<br/>      name                      = string<br/>      schedule                  = string<br/>      continuous                = optional(bool, false)<br/>      central_copy              = optional(bool, true)<br/>      start_window_minutes      = optional(number, 60)<br/>      completion_window_minutes = optional(number, 1440)<br/>      central_delete_after_days = number<br/>      central_cold_after_days   = optional(number, null)<br/>    }))<br/>  }))</pre> | n/a | yes |
+| <a name="input_backup_tiers"></a> [backup\_tiers](#input\_backup\_tiers) | (Required) The single source of truth for the tiered backup model. A map keyed by tier<br/>identifier (the value written to the `backup-tier` tag, e.g. "1".."4" or "xs".."xl"). Each<br/>tier declares its central copy/DR behavior, the Vault Lock retention floor for its prod\_region<br/>central vaults, the maximum retention of its DR vault (dr\_max\_retention\_days, null =<br/>dr\_retention\_days), and an ordered list of backup rules. The module derives the org<br/>BACKUP\_POLICY and the central vault set entirely from this map: add a tier by adding a key, change a dimension by<br/>editing one place. Tier keys are arbitrary strings and become the `backup-tier` tag value.<br/><br/>Per-rule fields:<br/>  name                      - rule name (unique within the tier).<br/>  schedule                  - cron() expression. AWS Backup scheduled-snapshot floor is 1 hour.<br/>  continuous                - enable continuous backup / PITR (supported services only). PITR is<br/>                              local-staging only; copy\_actions are not emitted for continuous rules.<br/>  central\_copy              - copy the recovery point cross-account into the central vault(s).<br/>  start\_window\_minutes      - backup start window.<br/>  completion\_window\_minutes - backup completion window.<br/>  central\_delete\_after\_days - immutable central copy retention.<br/>  central\_cold\_after\_days   - Glacier-class transition for the central copy (null = none). AWS<br/>                              requires central\_delete\_after\_days >= central\_cold\_after\_days + 90.<br/>  local\_delete\_after\_days   - local staging retention for this rule (null = staging\_retention\_days).<br/>                              When rules' start windows overlap, AWS Backup runs only the rule with<br/>                              the longest local retention, so this also sets rule priority.<br/>  dr\_copy                   - copy into the DR vault when the tier has copy\_to\_dr.<br/>  dr\_delete\_after\_days      - DR copy retention (null = dr\_retention\_days). Must be between<br/>                              dr\_retention\_days and the tier's DR vault maximum. | <pre>map(object({<br/>    description              = string<br/>    copy_to_dr               = bool<br/>    vault_min_retention_days = optional(number, 30)<br/>    dr_max_retention_days    = optional(number, null)<br/>    rules = list(object({<br/>      name                      = string<br/>      schedule                  = string<br/>      continuous                = optional(bool, false)<br/>      central_copy              = optional(bool, true)<br/>      start_window_minutes      = optional(number, 60)<br/>      completion_window_minutes = optional(number, 1440)<br/>      central_delete_after_days = number<br/>      central_cold_after_days   = optional(number, null)<br/>      local_delete_after_days   = optional(number, null)<br/>      dr_copy                   = optional(bool, true)<br/>      dr_delete_after_days      = optional(number, null)<br/>    }))<br/>  }))</pre> | n/a | yes |
 | <a name="input_central_account_id"></a> [central\_account\_id](#input\_central\_account\_id) | (Required) The AWS account ID of the central backup (delegated administrator) account that holds the compliance-locked central vaults. Used as the literal account in copy-destination ARNs and as the KMS key administrator principal. | `string` | n/a | yes |
 | <a name="input_central_backup_role_name"></a> [central\_backup\_role\_name](#input\_central\_backup\_role\_name) | (Optional) Name of the IAM role AWS Backup assumes in the central account for copy jobs from the central vaults back to member accounts and for restores run in the central account. | `string` | `"AWSBackupCentralRole"` | no |
 | <a name="input_central_backup_role_path"></a> [central\_backup\_role\_path](#input\_central\_backup\_role\_path) | (Optional) IAM path for the central backup role. | `string` | `"/"` | no |
@@ -257,7 +268,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | <a name="input_central_vault_prefix"></a> [central\_vault\_prefix](#input\_central\_vault\_prefix) | (Optional) Name prefix for the central vaults. The tier key is appended (e.g. central-vault-1). The same vault name is used in both prod\_region and dr\_region; the region is carried in the ARN. | `string` | `"central-vault-"` | no |
 | <a name="input_changeable_for_days"></a> [changeable\_for\_days](#input\_changeable\_for\_days) | (Optional) Grace window, in days, during which a COMPLIANCE-mode Vault Lock can still be deleted. After this window the lock is permanent. AWS minimum is 3. Only applies when vault\_lock\_mode = "compliance". | `number` | `3` | no |
 | <a name="input_dr_region"></a> [dr\_region](#input\_dr\_region) | (Optional) The disaster-recovery region. Central vaults are created here for tiers with copy\_to\_dr = true, and rules in those tiers gain a second cross-region copy\_action targeting this region. | `string` | `"us-east-2"` | no |
-| <a name="input_dr_retention_days"></a> [dr\_retention\_days](#input\_dr\_retention\_days) | (Optional) Retention, in days, for every copy in the DR-region logically air-gapped vaults, across all copy\_to\_dr tiers. Also sets each DR vault's min and max retention. DR copies stay in warm storage. | `number` | `30` | no |
+| <a name="input_dr_retention_days"></a> [dr\_retention\_days](#input\_dr\_retention\_days) | (Optional) Retention, in days, for DR-region copies from rules that don't set dr\_delete\_after\_days. Also sets each DR vault's min retention, and its max retention unless the tier sets dr\_max\_retention\_days. DR copies stay in warm storage. | `number` | `30` | no |
 | <a name="input_enable_audit_manager"></a> [enable\_audit\_manager](#input\_enable\_audit\_manager) | (Optional) Create an AWS Backup Audit Manager framework and report plan in the central account to codify the tier rules and produce org-wide compliance reporting. | `bool` | `false` | no |
 | <a name="input_kms_deletion_window_in_days"></a> [kms\_deletion\_window\_in\_days](#input\_kms\_deletion\_window\_in\_days) | (Optional) Duration in days before a destroyed central KMS key is deleted. Must be between 7 and 30. | `number` | `30` | no |
 | <a name="input_kms_enable_key_rotation"></a> [kms\_enable\_key\_rotation](#input\_kms\_enable\_key\_rotation) | (Optional) Enable automatic annual rotation of the central KMS keys. | `bool` | `true` | no |
@@ -266,7 +277,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | <a name="input_policy_regions"></a> [policy\_regions](#input\_policy\_regions) | (Optional) The regions the BACKUP\_POLICY plans deploy to within each member account. Defaults to the prod\_region only; cross-region protection is delivered by the central us-east-2 copy\_action, not by running the plan in the DR region. | `list(string)` | `null` | no |
 | <a name="input_prod_region"></a> [prod\_region](#input\_prod\_region) | (Optional) The primary region in which the BACKUP\_POLICY plans run in member accounts and in which the always-on central vaults are created. | `string` | `"us-west-2"` | no |
 | <a name="input_share_dr_vaults_with_target_ous"></a> [share\_dr\_vaults\_with\_target\_ous](#input\_share\_dr\_vaults\_with\_target\_ous) | (Optional) Share the DR-region logically air-gapped vaults with target\_ou\_ids through AWS RAM, so member accounts can restore from them directly. Requires RAM sharing with AWS Organizations to be enabled in the management account. | `bool` | `true` | no |
-| <a name="input_staging_retention_days"></a> [staging\_retention\_days](#input\_staging\_retention\_days) | (Optional) Days every recovery point is kept in the member account's local staging vault, for all tiers and rules. Must equal the staging vault's Vault Lock minimum retention set in the aws\_backup\_member module, or backup jobs fail the lock check. | `number` | `10` | no |
+| <a name="input_staging_retention_days"></a> [staging\_retention\_days](#input\_staging\_retention\_days) | (Optional) Days a recovery point is kept in the member account's local staging vault, for every rule that doesn't set local\_delete\_after\_days. It is also the floor for local\_delete\_after\_days. Must equal the staging vault's Vault Lock minimum retention set in the aws\_backup\_member module, or backup jobs fail the lock check. | `number` | `10` | no |
 | <a name="input_staging_vault_name"></a> [staging\_vault\_name](#input\_staging\_vault\_name) | (Optional) Name of the tier-agnostic local staging vault that must pre-exist in every member account (created by the aws\_backup\_member module). Recovery points land here first, then copy\_actions ship them to the central vault(s). | `string` | `"backup-staging"` | no |
 | <a name="input_tag_key"></a> [tag\_key](#input\_tag\_key) | (Optional) The resource tag key that steers a resource into a tier. Its value must equal one of the backup\_tiers keys. | `string` | `"backup-tier"` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | (Optional) A map of tags to assign to all resources created by this module. | `map(string)` | `{}` | no |

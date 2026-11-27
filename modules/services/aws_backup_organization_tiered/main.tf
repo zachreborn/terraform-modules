@@ -112,7 +112,7 @@ locals {
               complete_backup_window_minutes = { "@@assign" = tostring(rule.completion_window_minutes) }
               target_backup_vault_name       = { "@@assign" = var.staging_vault_name }
               lifecycle = {
-                delete_after_days = { "@@assign" = tostring(var.staging_retention_days) }
+                delete_after_days = { "@@assign" = tostring(coalesce(rule.local_delete_after_days, var.staging_retention_days)) }
               }
             },
             rule.continuous ? {
@@ -131,11 +131,11 @@ locals {
                     )
                   }
                 },
-                tier.copy_to_dr ? {
+                (tier.copy_to_dr && rule.dr_copy) ? {
                   "arn:aws:backup:${var.dr_region}:${var.central_account_id}:backup-vault:${local.central_vault_names[tkey]}" = {
                     target_backup_vault_arn = { "@@assign" = "arn:aws:backup:${var.dr_region}:${var.central_account_id}:backup-vault:${local.central_vault_names[tkey]}" }
                     lifecycle = {
-                      delete_after_days = { "@@assign" = tostring(var.dr_retention_days) }
+                      delete_after_days = { "@@assign" = tostring(coalesce(rule.dr_delete_after_days, var.dr_retention_days)) }
                     }
                   }
                 } : {}
@@ -261,7 +261,7 @@ resource "aws_backup_logically_air_gapped_vault" "central_dr" {
   name               = local.central_vault_names[each.key]
   encryption_key_arn = module.central_kms_dr[each.key].arn
   min_retention_days = var.dr_retention_days
-  max_retention_days = var.dr_retention_days
+  max_retention_days = coalesce(each.value.dr_max_retention_days, var.dr_retention_days)
   tags               = merge(tomap({ Name = local.central_vault_names[each.key] }), var.tags)
 }
 
@@ -312,6 +312,37 @@ resource "aws_organizations_policy" "tiered_backup" {
   name        = var.policy_name
   type        = "BACKUP_POLICY"
   tags        = var.tags
+
+  lifecycle {
+    precondition {
+      condition = alltrue(flatten([
+        for tkey, tier in var.backup_tiers : [
+          for rule in tier.rules :
+          rule.dr_delete_after_days == null ? true : (
+            rule.dr_delete_after_days >= var.dr_retention_days &&
+            rule.dr_delete_after_days <= coalesce(tier.dr_max_retention_days, var.dr_retention_days)
+          )
+        ]
+      ]))
+      error_message = "Each dr_delete_after_days must be between dr_retention_days (the DR vault minimum) and the tier's dr_max_retention_days (the DR vault maximum)."
+    }
+    precondition {
+      condition = alltrue([
+        for tkey, tier in var.backup_tiers :
+        tier.dr_max_retention_days == null ? true : tier.dr_max_retention_days >= var.dr_retention_days
+      ])
+      error_message = "Each tier's dr_max_retention_days must be >= dr_retention_days."
+    }
+    precondition {
+      condition = alltrue(flatten([
+        for tkey, tier in var.backup_tiers : [
+          for rule in tier.rules :
+          rule.local_delete_after_days == null ? true : rule.local_delete_after_days >= var.staging_retention_days
+        ]
+      ]))
+      error_message = "Each local_delete_after_days must be >= staging_retention_days (the staging vault lock floor)."
+    }
+  }
 }
 
 resource "aws_organizations_policy_attachment" "tiered_backup" {
