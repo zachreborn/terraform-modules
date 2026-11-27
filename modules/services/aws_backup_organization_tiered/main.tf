@@ -271,6 +271,10 @@ resource "aws_backup_vault_policy" "central_dr" {
 
   backup_vault_name = aws_backup_logically_air_gapped_vault.central_dr[each.key].name
   policy            = local.vault_access_policy
+
+  lifecycle {
+    replace_triggered_by = [aws_backup_logically_air_gapped_vault.central_dr[each.key]]
+  }
 }
 
 ###########################
@@ -291,6 +295,10 @@ resource "aws_ram_resource_association" "central_dr" {
 
   resource_arn       = aws_backup_logically_air_gapped_vault.central_dr[each.key].arn
   resource_share_arn = aws_ram_resource_share.central_dr[0].arn
+
+  lifecycle {
+    replace_triggered_by = [aws_backup_logically_air_gapped_vault.central_dr[each.key]]
+  }
 }
 
 resource "aws_ram_principal_association" "central_dr" {
