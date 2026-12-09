@@ -176,6 +176,59 @@ run "kms_key_settings_pass_through_to_child_module" {
   }
 }
 
+run "kms_key_policy_defaults_to_account_root_statement_only" {
+  command = plan
+
+  assert {
+    condition     = length(local.kms_key_policy_statements) == 1
+    error_message = "Expected only the account-root statement when kms_key_policy_statements is unset."
+  }
+
+  assert {
+    condition     = local.kms_key_policy_statements[0].Sid == "Enable IAM User Permissions"
+    error_message = "Expected the account-root statement to be first in the key policy."
+  }
+}
+
+run "kms_key_policy_statements_are_appended" {
+  command = plan
+
+  variables {
+    kms_key_policy_statements = [
+      {
+        Sid       = "AllowCentralBackupAccountCopy"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::210987654321:root" }
+        Action    = ["kms:Decrypt", "kms:DescribeKey"]
+        Resource  = "*"
+      },
+      {
+        Sid       = "AllowViaFsx"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action    = "kms:Decrypt"
+        Resource  = "*"
+        Condition = { StringEquals = { "kms:ViaService" = "fsx.us-east-1.amazonaws.com" } }
+      }
+    ]
+  }
+
+  assert {
+    condition     = length(local.kms_key_policy_statements) == 3
+    error_message = "Expected both caller statements to be appended after the account-root statement."
+  }
+
+  assert {
+    condition     = local.kms_key_policy_statements[0].Sid == "Enable IAM User Permissions"
+    error_message = "Expected the account-root statement to remain first."
+  }
+
+  assert {
+    condition     = local.kms_key_policy_statements[1].Sid == "AllowCentralBackupAccountCopy" && local.kms_key_policy_statements[2].Sid == "AllowViaFsx"
+    error_message = "Expected caller statements to keep their order."
+  }
+}
+
 run "volumes_are_wired_to_their_storage_virtual_machine" {
   command = plan
 

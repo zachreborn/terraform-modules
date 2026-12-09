@@ -373,3 +373,13 @@ variable "kms_key_enable_key_rotation" {
   description = "(Optional) Specifies whether automatic key rotation is enabled on the KMS key created by this module. Defaults to true."
   default     = true
 }
+
+variable "kms_key_policy_statements" {
+  type        = any
+  description = "(Optional) Additional IAM policy statements appended to the key policy of the KMS key created by this module, after the account-root statement. Each element is a statement object using IAM JSON keys (Sid, Effect, Principal, Action, Resource, and optionally Condition), for example a grant that lets a central AWS Backup account copy FSx backups cross-account. Ignored when create_kms_key is false. Defaults to []."
+  default     = []
+  validation {
+    condition     = can(concat(var.kms_key_policy_statements, [])) && alltrue([for s in var.kms_key_policy_statements : can(s.Effect) && can(s.Action) && can(s.Resource) && (can(s.Principal) || can(s.NotPrincipal))])
+    error_message = "kms_key_policy_statements must be a list of statement objects, each with Effect, Action, Resource, and Principal (or NotPrincipal)."
+  }
+}
