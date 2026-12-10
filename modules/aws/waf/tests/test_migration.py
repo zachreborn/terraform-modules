@@ -85,6 +85,13 @@ provider "aws" {
   skip_requesting_account_id = true
 }
 """
+ASSOCIATION = """
+resource "aws_wafv2_web_acl_association" "this" {
+  count = 1
+  resource_arn = "arn:aws:apigateway:us-east-1::/restapis/example123/stages/test"
+  web_acl_arn = aws_wafv2_web_acl.this.arn
+}
+"""
 
 
 def cleanup(temporary):
@@ -100,6 +107,12 @@ def cleanup(temporary):
 
 class MigrationTests(unittest.TestCase):
     def test_state_handoff_preserves_acl_and_avoids_rule_delete(self):
+        self.exercise_state_transition(recovery=False)
+
+    def test_empty_acl_recovery_preserves_acl_and_association(self):
+        self.exercise_state_transition(recovery=True)
+
+    def exercise_state_transition(self, recovery):
         temporary = tempfile.TemporaryDirectory(prefix="waf-migration-test-")
         self.addCleanup(cleanup, temporary)
         directory = Path(temporary.name)
@@ -133,7 +146,11 @@ class MigrationTests(unittest.TestCase):
                 raise RuntimeError(result.stdout + result.stderr)
             return result.stdout
 
-        (directory / "main.tf").write_text(LEGACY, encoding="utf-8")
+        legacy = LEGACY
+        if recovery:
+            legacy = legacy.split('resource "aws_wafv2_web_acl_rule"')[0]
+            legacy = legacy.replace("    block {}", "    allow {}")
+        (directory / "main.tf").write_text(legacy + ASSOCIATION, encoding="utf-8")
         (directory / "legacy.tftest.hcl").write_text(MOCK, encoding="utf-8")
         shutil.copy2(ROOT / ".terraform.lock.hcl", directory)
         cli("init", "-backend=false", "-input=false", "-lockfile=readonly")
@@ -187,8 +204,24 @@ class MigrationTests(unittest.TestCase):
                 "sampled_requests_enabled": True,
             },
         }
+        if recovery:
+            rule["statement"] = {
+                "rate_based_statement": {
+                    "aggregate_key_type": "IP",
+                    "evaluation_window_sec": 300,
+                    "limit": 100,
+                }
+            }
+        variables = {
+            "name": "migration-acl",
+            "default_action": "allow" if recovery else "block",
+            "associate_with_resource": (
+                "arn:aws:apigateway:us-east-1::/restapis/example123/stages/test"
+            ),
+            "rule": {"blocked": rule},
+        }
         (directory / "fixture.auto.tfvars.json").write_text(
-            json.dumps({"name": "migration-acl", "rule": {"blocked": rule}}),
+            json.dumps(variables),
             encoding="utf-8",
         )
 
@@ -202,13 +235,16 @@ class MigrationTests(unittest.TestCase):
             )
             return json.loads(cli("show", "-json", filename))["resource_changes"]
 
-        unsafe = plan("unsafe.plan")
-        old_rule = 'aws_wafv2_web_acl_rule.this["block-test-ips"]'
-        self.assertEqual(
-            next(c for c in unsafe if c["address"] == old_rule)["change"]["actions"],
-            ["delete"],
-        )
-        cli("state", "rm", old_rule)
+        if not recovery:
+            unsafe = plan("unsafe.plan")
+            old_rule = 'aws_wafv2_web_acl_rule.this["block-test-ips"]'
+            self.assertEqual(
+                next(c for c in unsafe if c["address"] == old_rule)["change"][
+                    "actions"
+                ],
+                ["delete"],
+            )
+            cli("state", "rm", old_rule)
         safe = plan("safe.plan")
         changed = {
             c["address"]: c["change"]["actions"]
@@ -220,6 +256,27 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(acl["change"]["before"]["id"], acl["change"]["after"]["id"])
         self.assertEqual(acl["change"]["after"]["arn"], ARN)
         self.assertEqual(len(acl["change"]["after"]["rule"]), 1)
+        association = next(
+            c for c in safe if c["address"] == "aws_wafv2_web_acl_association.this[0]"
+        )
+        self.assertEqual(association["change"]["actions"], ["no-op"])
+        self.assertEqual(
+            association["change"]["before"], association["change"]["after"]
+        )
+        if recovery:
+            self.assertEqual(
+                acl["change"]["after"]["default_action"][0]["allow"],
+                [{"custom_request_handling": []}],
+            )
+            statement = acl["change"]["after"]["rule"][0]["statement"][0]
+            rate = statement["rate_based_statement"][0]
+            self.assertEqual(rate["aggregate_key_type"], "IP")
+            self.assertEqual(rate["evaluation_window_sec"], 300)
+            self.assertEqual(rate["limit"], 100)
+            self.assertEqual(
+                acl["change"]["after"]["rule"][0]["action"][0]["block"],
+                [{"custom_response": []}],
+            )
 
         # Simulate that reviewed update in synthetic local state, not in AWS.
         state_path = directory / "terraform.tfstate"
@@ -230,8 +287,9 @@ class MigrationTests(unittest.TestCase):
         acl_state["instances"][0]["attributes"] = acl["change"]["after"]
         current["serial"] += 1
         state_path.write_text(json.dumps(current), encoding="utf-8")
+        variables["rule"] = {}
         (directory / "fixture.auto.tfvars.json").write_text(
-            json.dumps({"name": "migration-acl", "rule": {}}), encoding="utf-8"
+            json.dumps(variables), encoding="utf-8"
         )
         removal = plan("remove-last-rule.plan")
         changed = {

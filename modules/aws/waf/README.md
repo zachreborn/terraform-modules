@@ -197,7 +197,7 @@ module "waf" {
 }
 ```
 
-### Source-IP Rate Limit (Repay Recovery Pattern)
+### Source-IP Rate Limit
 
 This creates a default-Allow ACL with an inline block rule above 100 requests per source IP in a 300-second evaluation window. WAF rate enforcement is approximate, not a deterministic block on the 101st request.
 
@@ -205,13 +205,13 @@ This creates a default-Allow ACL with an inline block rule above 100 requests pe
 module "waf" {
   source = "github.com/zachreborn/terraform-modules//modules/aws/waf"
 
-  name           = "lead-api-acl"
+  name           = "example-api-acl"
   scope          = "REGIONAL"
   default_action = "allow"
 
   rule = {
-    lead_rate_limit = {
-      name     = "lead-rate-limit"
+    api_rate_limit = {
+      name     = "api-rate-limit"
       priority = 1
       action   = "block"
       statement = {
@@ -223,7 +223,7 @@ module "waf" {
       }
       visibility_config = {
         cloudwatch_metrics_enabled = true
-        metric_name                = "lead-rate-limit"
+        metric_name                = "api-rate-limit"
         sampled_requests_enabled   = true
       }
     }
@@ -259,7 +259,7 @@ The ACL, IP-set, logging, and association resource addresses and output names re
 5. Initialize the new source and generate a **fresh, refreshed plan after the state handoff**. Confirm the same ACL ID/ARN is retained, all intended rules remain represented, and there are no rule delete calls, ACL replacements, association replacements, or unrelated changes. Discard every plan saved before the handoff.
 6. Apply only the newly reviewed plan through the normal approval process. Verify the live rules, actions, priorities, metrics, logging, ACL ID, and associations; then require a clean follow-up plan. Keep the state backup until verification is complete.
 
-For an empty ACL after a failed standalone-rule create, verify that no standalone rule ever entered state; there may be nothing to forget. Switching from Repay's local inline recovery module can retain the ACL address if the module call label and `aws_wafv2_web_acl.this` name remain identical. In either case, review the real consumer plan; matching names alone do not prove safety.
+For an empty ACL after a failed standalone-rule create, verify that no standalone rule ever entered state; there may be nothing to forget. Switching from a local inline module can retain the ACL address if the module call label and `aws_wafv2_web_acl.this` name remain identical. In either case, review the real consumer plan; matching names alone do not prove safety.
 
 ### Referenced IP Sets and Rule Groups
 
@@ -267,7 +267,7 @@ Inline ownership restores the older detach-before-delete ordering limitation. Re
 
 ### Local Validation
 
-After backend-free initialization, run `tofu test` for the native mock-provider suite. The optional migration regression runs with `python -m unittest discover -s tests -p test_migration.py -v` (set `TOFU` if needed). It creates fake legacy state in a temporary local directory and uses the real provider with refresh disabled and dummy credentials: it proves an unprepared upgrade plans a rule deletion and the explicit state handoff avoids it. It never operates on a caller's backend or state, and it is not an AWS apply acceptance test.
+After backend-free initialization, run `tofu test` for the native mock-provider suite. The optional migration regression runs with `python -m unittest discover -s tests -p test_migration.py -v` (set `TOFU` if needed). It creates fake legacy state in a temporary local directory and uses the real provider with refresh disabled and dummy credentials. It checks that an unprepared upgrade plans a rule deletion and that the synthetic state handoff avoids it. A separate empty-ACL recovery case checks a single in-place ACL update, unchanged association, and the source-IP block rule. Both cases also check removal of the final inline rule. These tests never operate on a caller's backend or state; they do not establish a production-safe migration or exercise AWS apply behavior.
 
 _For more examples, please refer to the [Documentation](https://github.com/zachreborn/terraform-modules)_
 
@@ -300,7 +300,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 
 | Name | Version |
 | ---- | ------- |
-| <a name="provider_aws"></a> [aws](#provider\_aws) | 6.66.0 |
+| <a name="provider_aws"></a> [aws](#provider\_aws) | >= 6.5.0 |
 
 ## Modules
 
