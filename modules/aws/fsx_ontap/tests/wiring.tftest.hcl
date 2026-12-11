@@ -350,6 +350,63 @@ run "region_flows_to_every_resource" {
   }
 }
 
+run "volume_tags_merge_over_module_tags_for_that_volume_only" {
+  command = plan
+
+  variables {
+    tags = {
+      environment = "prod"
+      tier        = "module"
+    }
+    storage_virtual_machines = {
+      smb = {
+        svm_admin_password = "testpass" # gitleaks:allow
+      }
+    }
+    volumes = {
+      data = {
+        storage_virtual_machine_key = "smb"
+        junction_path               = "/data"
+        size_in_megabytes           = 1024
+        tags = {
+          backup-tier = "1"
+          tier        = "volume"
+        }
+      }
+      logs = {
+        storage_virtual_machine_key = "smb"
+        junction_path               = "/logs"
+        size_in_megabytes           = 1024
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_fsx_ontap_volume.this["data"].tags["backup-tier"] == "1"
+    error_message = "Expected the per-volume tag to reach the volume."
+  }
+
+  assert {
+    condition     = aws_fsx_ontap_volume.this["data"].tags["tier"] == "volume"
+    error_message = "Expected a per-volume tag to override the module tag with the same key."
+  }
+
+  assert {
+    condition     = aws_fsx_ontap_volume.this["data"].tags["environment"] == "prod"
+    error_message = "Expected module tags to still reach a volume with its own tags."
+  }
+
+  assert {
+    condition     = !contains(keys(aws_fsx_ontap_volume.this["logs"].tags), "backup-tier")
+    error_message = "Expected per-volume tags to stay off other volumes."
+  }
+
+  assert {
+    condition     = !contains(keys(aws_fsx_ontap_storage_virtual_machine.this["smb"].tags), "backup-tier")
+    error_message = "Expected per-volume tags to stay off the SVM."
+  }
+}
+
 # Do NOT weaken these assertions to force a pass. If a run block fails, treat it as a
 # signal that the wiring between this module and its kms child module (or the SVM/volume
 # resources) has a bug, and fix the root cause in main.tf, then re-run `tofu test` until it

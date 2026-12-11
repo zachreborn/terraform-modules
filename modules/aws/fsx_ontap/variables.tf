@@ -261,6 +261,7 @@ variable "volumes" {
     copy_tags_to_backups                 = optional(bool, false)
     bypass_snaplock_enterprise_retention = optional(bool, false)
     final_backup_tags                    = optional(map(string))
+    tags                                 = optional(map(string), {})
     tiering_policy = optional(object({
       name           = string
       cooling_period = optional(number)
@@ -294,7 +295,7 @@ variable "volumes" {
       }))
     }))
   }))
-  description = "(Optional) Map of ONTAP volumes to create, keyed by a logical name. Per volume: name (defaults to the map key), storage_virtual_machine_key (the key of the SVM in storage_virtual_machines this volume belongs to), junction_path (SMB/NFS mount path, e.g. /sales), and exactly one of size_in_megabytes (FlexVol) or size_in_bytes (FlexGroup, a string). Additional tunables: security_style (UNIX, NTFS, or MIXED — defaults to NTFS), snapshot_policy, storage_efficiency_enabled (dedup/compression, defaults to true), ontap_volume_type (RW or DP, defaults to RW), volume_style (FLEXVOL or FLEXGROUP), volume_type, skip_final_backup/copy_tags_to_backups/final_backup_tags, and bypass_snaplock_enterprise_retention. Optional blocks: tiering_policy (name one of SNAPSHOT_ONLY, AUTO, ALL, NONE; cooling_period in days); aggregate_configuration (aggregates and constituents_per_aggregate, for FlexGroup); and snaplock_configuration for WORM (snaplock_type COMPLIANCE or ENTERPRISE, plus optional privileged_delete, audit_log_volume, volume_append_mode_enabled, autocommit_period, and retention_period with default/maximum/minimum_retention type+value pairs). Defaults to {}."
+  description = "(Optional) Map of ONTAP volumes to create, keyed by a logical name. Per volume: name (defaults to the map key), storage_virtual_machine_key (the key of the SVM in storage_virtual_machines this volume belongs to), junction_path (SMB/NFS mount path, e.g. /sales), and exactly one of size_in_megabytes (FlexVol) or size_in_bytes (FlexGroup, a string). Additional tunables: security_style (UNIX, NTFS, or MIXED — defaults to NTFS), snapshot_policy, storage_efficiency_enabled (dedup/compression, defaults to true), ontap_volume_type (RW or DP, defaults to RW), volume_style (FLEXVOL or FLEXGROUP), volume_type, skip_final_backup/copy_tags_to_backups/final_backup_tags, bypass_snaplock_enterprise_retention, and tags (merged over the module-level tags for that volume only). Optional blocks: tiering_policy (name one of SNAPSHOT_ONLY, AUTO, ALL, NONE; cooling_period in days); aggregate_configuration (aggregates and constituents_per_aggregate, for FlexGroup); and snaplock_configuration for WORM (snaplock_type COMPLIANCE or ENTERPRISE, plus optional privileged_delete, audit_log_volume, volume_append_mode_enabled, autocommit_period, and retention_period with default/maximum/minimum_retention type+value pairs). Defaults to {}."
   default     = {}
   validation {
     condition     = alltrue([for vol in values(var.volumes) : contains(["UNIX", "NTFS", "MIXED"], vol.security_style)])

@@ -261,7 +261,7 @@ resource "aws_fsx_ontap_volume" "this" {
   snapshot_policy                      = each.value.snapshot_policy
   storage_efficiency_enabled           = each.value.storage_efficiency_enabled
   storage_virtual_machine_id           = lookup(local.storage_virtual_machine_ids, each.value.storage_virtual_machine_key, null)
-  tags                                 = merge(tomap({ Name = coalesce(each.value.name, each.key) }), var.tags)
+  tags                                 = merge(tomap({ Name = coalesce(each.value.name, each.key) }), var.tags, each.value.tags)
   volume_style                         = each.value.volume_style
   volume_type                          = each.value.volume_type
 
