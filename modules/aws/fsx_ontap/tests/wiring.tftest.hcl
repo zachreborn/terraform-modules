@@ -176,6 +176,59 @@ run "kms_key_settings_pass_through_to_child_module" {
   }
 }
 
+run "kms_key_policy_defaults_to_account_root_statement_only" {
+  command = plan
+
+  assert {
+    condition     = length(local.kms_key_policy_statements) == 1
+    error_message = "Expected only the account-root statement when kms_key_policy_statements is unset."
+  }
+
+  assert {
+    condition     = local.kms_key_policy_statements[0].Sid == "Enable IAM User Permissions"
+    error_message = "Expected the account-root statement to be first in the key policy."
+  }
+}
+
+run "kms_key_policy_statements_are_appended" {
+  command = plan
+
+  variables {
+    kms_key_policy_statements = [
+      {
+        Sid       = "AllowCentralBackupAccountCopy"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::210987654321:root" }
+        Action    = ["kms:Decrypt", "kms:DescribeKey"]
+        Resource  = "*"
+      },
+      {
+        Sid       = "AllowViaFsx"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action    = "kms:Decrypt"
+        Resource  = "*"
+        Condition = { StringEquals = { "kms:ViaService" = "fsx.us-east-1.amazonaws.com" } }
+      }
+    ]
+  }
+
+  assert {
+    condition     = length(local.kms_key_policy_statements) == 3
+    error_message = "Expected both caller statements to be appended after the account-root statement."
+  }
+
+  assert {
+    condition     = local.kms_key_policy_statements[0].Sid == "Enable IAM User Permissions"
+    error_message = "Expected the account-root statement to remain first."
+  }
+
+  assert {
+    condition     = local.kms_key_policy_statements[1].Sid == "AllowCentralBackupAccountCopy" && local.kms_key_policy_statements[2].Sid == "AllowViaFsx"
+    error_message = "Expected caller statements to keep their order."
+  }
+}
+
 run "volumes_are_wired_to_their_storage_virtual_machine" {
   command = plan
 
@@ -294,6 +347,63 @@ run "region_flows_to_every_resource" {
   assert {
     condition     = aws_fsx_ontap_volume.this["data"].region == "us-west-2"
     error_message = "Expected region to reach the volume resource."
+  }
+}
+
+run "volume_tags_merge_over_module_tags_for_that_volume_only" {
+  command = plan
+
+  variables {
+    tags = {
+      environment = "prod"
+      tier        = "module"
+    }
+    storage_virtual_machines = {
+      smb = {
+        svm_admin_password = "testpass" # gitleaks:allow
+      }
+    }
+    volumes = {
+      data = {
+        storage_virtual_machine_key = "smb"
+        junction_path               = "/data"
+        size_in_megabytes           = 1024
+        tags = {
+          backup-tier = "1"
+          tier        = "volume"
+        }
+      }
+      logs = {
+        storage_virtual_machine_key = "smb"
+        junction_path               = "/logs"
+        size_in_megabytes           = 1024
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_fsx_ontap_volume.this["data"].tags["backup-tier"] == "1"
+    error_message = "Expected the per-volume tag to reach the volume."
+  }
+
+  assert {
+    condition     = aws_fsx_ontap_volume.this["data"].tags["tier"] == "volume"
+    error_message = "Expected a per-volume tag to override the module tag with the same key."
+  }
+
+  assert {
+    condition     = aws_fsx_ontap_volume.this["data"].tags["environment"] == "prod"
+    error_message = "Expected module tags to still reach a volume with its own tags."
+  }
+
+  assert {
+    condition     = !contains(keys(aws_fsx_ontap_volume.this["logs"].tags), "backup-tier")
+    error_message = "Expected per-volume tags to stay off other volumes."
+  }
+
+  assert {
+    condition     = !contains(keys(aws_fsx_ontap_storage_virtual_machine.this["smb"].tags), "backup-tier")
+    error_message = "Expected per-volume tags to stay off the SVM."
   }
 }
 

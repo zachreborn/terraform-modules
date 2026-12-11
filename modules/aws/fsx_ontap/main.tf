@@ -23,6 +23,21 @@ data "aws_partition" "current" {}
 ###########################
 
 locals {
+  kms_key_policy_statements = concat(
+    [
+      {
+        "Sid"    = "Enable IAM User Permissions",
+        "Effect" = "Allow",
+        "Principal" = {
+          "AWS" = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"
+        },
+        "Action"   = "kms:*",
+        "Resource" = "*"
+      }
+    ],
+    var.kms_key_policy_statements
+  )
+
   # Resolve the KMS key ARN used to encrypt the file system: either the key
   # created by this module or a caller-supplied key.
   kms_key_arn = var.create_kms_key ? module.kms_key[0].arn : var.kms_key_id
@@ -76,21 +91,11 @@ module "kms_key" {
   # Matches the ../transfer_family composition pattern: FSx does not require a
   # service-principal statement to use the key. FSx creates its own KMS grants
   # on your behalf using the kms:CreateGrant permission delegated to the caller
-  # via the account-root statement below, so only the "Enable IAM User
-  # Permissions" statement is needed here.
+  # via the account-root statement, so only the "Enable IAM User Permissions"
+  # statement is required. kms_key_policy_statements are appended after it.
   policy = jsonencode({
-    "Version" = "2012-10-17",
-    "Statement" = [
-      {
-        "Sid"    = "Enable IAM User Permissions",
-        "Effect" = "Allow",
-        "Principal" = {
-          "AWS" = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"
-        },
-        "Action"   = "kms:*",
-        "Resource" = "*"
-      }
-    ]
+    "Version"   = "2012-10-17",
+    "Statement" = local.kms_key_policy_statements
   })
 }
 
@@ -256,7 +261,7 @@ resource "aws_fsx_ontap_volume" "this" {
   snapshot_policy                      = each.value.snapshot_policy
   storage_efficiency_enabled           = each.value.storage_efficiency_enabled
   storage_virtual_machine_id           = lookup(local.storage_virtual_machine_ids, each.value.storage_virtual_machine_key, null)
-  tags                                 = merge(tomap({ Name = coalesce(each.value.name, each.key) }), var.tags)
+  tags                                 = merge(tomap({ Name = coalesce(each.value.name, each.key) }), var.tags, each.value.tags)
   volume_style                         = each.value.volume_style
   volume_type                          = each.value.volume_type
 

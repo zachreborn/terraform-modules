@@ -547,3 +547,30 @@ run "rejects_volume_referencing_an_unknown_storage_virtual_machine_key" {
 # validation {} / precondition {} block in variables.tf / main.tf has a bug, or the test's
 # inputs are wrong -- find and fix the root cause, then re-run `tofu test` until it passes
 # for the right reason.
+
+run "rejects_kms_key_policy_statement_without_principal" {
+  command = plan
+  variables {
+    kms_key_policy_statements = [
+      {
+        Effect   = "Allow"
+        Action   = "kms:Decrypt"
+        Resource = "*"
+      }
+    ]
+  }
+  expect_failures = [var.kms_key_policy_statements]
+}
+
+run "rejects_kms_key_policy_statements_that_are_not_a_list" {
+  command = plan
+  variables {
+    kms_key_policy_statements = {
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::210987654321:root" }
+      Action    = "kms:Decrypt"
+      Resource  = "*"
+    }
+  }
+  expect_failures = [var.kms_key_policy_statements]
+}
