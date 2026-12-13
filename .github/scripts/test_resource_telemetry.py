@@ -159,11 +159,10 @@ class SupervisorTests(unittest.TestCase):
         """Check exact cadence and final sampling without wall-clock assumptions."""
         child = Mock(pid=42)
         child.poll.side_effect = [None, None, None, None, 0]
+        sample_times = [0.0, 0.05, 0.1, 0.15, 0.2]
         with (
             patch.object(telemetry, "sample") as sampled,
-            patch.object(
-                telemetry.time, "monotonic", side_effect=[0.0, 0.05, 0.1, 0.15, 0.2]
-            ),
+            patch.object(telemetry.time, "monotonic", side_effect=sample_times),
             patch.object(telemetry.time, "sleep") as slept,
             contextlib.redirect_stdout(io.StringIO()),
         ):

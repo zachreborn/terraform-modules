@@ -29,20 +29,17 @@ def hcl_parser():
     grammar = Path(hcl2.__file__).with_name("hcl2.lark").read_text(encoding="utf-8")
     # python-hcl2 8.2.0 omits these legal comment positions. Extend only this
     # production; do not strip comments, which could corrupt quoted templates.
-    grammar += (
-        "\n%override attribute : _attribute_name new_line_or_comment? "
-        "EQ new_line_or_comment? expression\n"
-    )
+    name_rule = "_attribute_name new_line_or_comment?"
+    attribute_rule = f"{name_rule} EQ new_line_or_comment? expression"
+    grammar += f"\n%override attribute : {attribute_rule}\n"
     return Lark(grammar, parser="lalr", postlex=PostLexer())
 
 
 def child_nodes(tree, rule):
     """Select direct syntax-tree children, never nested input expressions."""
-    return (
-        child
-        for child in tree.children
-        if isinstance(child, Tree) and child.data == rule
-    )
+    for child in tree.children:
+        if isinstance(child, Tree) and child.data == rule:
+            yield child
 
 
 def objects(value):

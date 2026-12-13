@@ -14,18 +14,14 @@ import run_opentofu_tests as runner
 def negative_suite(count, json_format=False):
     """Build actual run blocks, not repeated attributes in an invalid document."""
     if json_format:
-        return json.dumps(
-            {
-                "run": {
-                    f"case_{number}": {"expect_failures": ["var.value"]}
-                    for number in range(count)
-                }
-            }
-        )
-    return "\n".join(
-        f'run "case_{number}" {{ expect_failures = [var.value] }}'
-        for number in range(count)
-    )
+        runs = {}
+        for number in range(count):
+            runs[f"case_{number}"] = {"expect_failures": ["var.value"]}
+        return json.dumps({"run": runs})
+    declarations = []
+    for number in range(count):
+        declarations.append(f'run "case_{number}" {{ expect_failures = [var.value] }}')
+    return "\n".join(declarations)
 
 
 class RunnerTests(unittest.TestCase):
@@ -114,8 +110,10 @@ class RunnerTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as temporary,
             ):
                 module = Path(temporary)
+                empty_document = "{}" if suffix.endswith(".json") else ""
                 (module / f"a{suffix}").write_text(
-                    "{}" if suffix.endswith(".json") else "", encoding="utf-8"
+                    empty_document,
+                    encoding="utf-8",
                 )
                 (module / f"z{suffix}").write_text(
                     negative_suite(
@@ -172,10 +170,15 @@ class RunnerTests(unittest.TestCase):
         """Both heredoc forms, including one-letter markers, remain supported."""
         for introducer, marker in (("<<", "E"), ("<<-", "EXAMPLE")):
             with self.subTest(introducer=introducer, marker=marker):
-                text = (
-                    f"variables {{\n  example = {introducer}{marker}\n"
-                    "expect_failures = [var.value]\n"
-                    f"{marker}\n}}\n"
+                text = "\n".join(
+                    (
+                        "variables {",
+                        f"  example = {introducer}{marker}",
+                        "expect_failures = [var.value]",
+                        marker,
+                        "}",
+                        "",
+                    )
                 )
                 self.assertEqual(runner.negative_cases(text), 0)
 
@@ -218,10 +221,9 @@ class RunnerTests(unittest.TestCase):
 
     def test_json_budget_boundary(self):
         """The exact JSON budget is accepted, not only the oversized rejection."""
+        text = negative_suite(20, json_format=True)
         self.assertEqual(
-            runner.negative_cases(
-                negative_suite(20, json_format=True), json_format=True
-            ),
+            runner.negative_cases(text, json_format=True),
             20,
         )
         self.assertEqual(runner.negative_cases("{}", json_format=True), 0)
