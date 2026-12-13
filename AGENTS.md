@@ -240,6 +240,11 @@ Tests must run **offline** — use `mock_provider` / `mock_resource` blocks so `
 **Temporary OpenTofu test-lifetime workaround (#549 / upstream OpenTofu #4694):**
 The workflow runs each native test file in a fresh supervised process group via
 `.github/scripts/run_opentofu_tests.py --module <module_path>` after initialization.
+Install its hash-locked parser dependencies first with
+`python3 -m pip install --require-hashes -r .github/scripts/requirements.txt`
+in a virtual environment. CI installs them once per module job. The size guard
+counts parsed `expect_failures` attributes directly within run blocks in native
+HCL and JSON, ignoring comments, strings, and nested input values.
 Keep each file at or below **20 `expect_failures` declarations**; oversized files
 fail preflight before any tests execute. The large validation suites use **10-run
 shards** for additional measured headroom. Split only independent plan cases into

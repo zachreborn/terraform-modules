@@ -12,7 +12,7 @@ import time
 import unittest
 from functools import partial
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import resource_telemetry as telemetry
 
@@ -156,18 +156,38 @@ class SupervisorTests(unittest.TestCase):
                 self.assertEqual(signal.getsignal(sig), handler)
 
     def test_periodic_samples(self):
-        """Stream samples during a command, rather than relying on final cleanup."""
+        """Check exact cadence and final sampling without wall-clock assumptions."""
+        child = Mock(pid=42)
+        child.poll.side_effect = [None, None, None, None, 0]
         with (
             patch.object(telemetry, "sample") as sampled,
+            patch.object(
+                telemetry.time, "monotonic", side_effect=[0.0, 0.05, 0.1, 0.15, 0.2]
+            ),
+            patch.object(telemetry.time, "sleep") as slept,
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            code = telemetry.supervise(
-                [sys.executable, "-c", "import time; time.sleep(0.35)"],
-                "test",
-                interval=0.1,
-            )
+            code = telemetry.monitor(child, "test", [], interval=0.1, grace=2.0)
         self.assertEqual(code, 0)
-        self.assertGreaterEqual(sampled.call_count, 3)
+        self.assertEqual(sampled.call_args_list, [call(42, "test")] * 3)
+        self.assertEqual(slept.call_args_list, [call(0.1)] * 4)
+        child.wait.assert_not_called()
+
+    def test_delayed_polling_preserves_success(self):
+        """A scheduling delay may skip samples but must not change command status."""
+        child = Mock(pid=42)
+        child.poll.side_effect = [None, 0]
+        with (
+            patch.object(telemetry, "sample") as sampled,
+            patch.object(telemetry.time, "monotonic", side_effect=[0.0, 0.5]),
+            patch.object(telemetry.time, "sleep") as slept,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            code = telemetry.monitor(child, "test", [], interval=0.1, grace=2.0)
+        self.assertEqual(code, 0)
+        self.assertEqual(sampled.call_args_list, [call(42, "test")] * 2)
+        slept.assert_called_once_with(0.1)
+        child.wait.assert_not_called()
 
     def test_child_output_is_not_captured_or_rewritten(self):
         """Leave native test stdout/stderr visible and preserve nonzero exit."""

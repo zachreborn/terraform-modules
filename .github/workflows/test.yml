@@ -206,6 +206,16 @@ jobs:
           restore-keys: |
             tofu-providers-${{ runner.os }}-
 
+      - name: Install native test runner dependencies
+        # Use an isolated environment and a fully hashed lock. Install once per
+        # module job, never per test file; parsing and test execution stay offline.
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/native-test-tools"
+          "${RUNNER_TEMP}/native-test-tools/bin/python" -m pip install \
+            --disable-pip-version-check --require-hashes \
+            -r .github/scripts/requirements.txt
+          echo "${RUNNER_TEMP}/native-test-tools/bin" >> "$GITHUB_PATH"
+
       - name: Test resource telemetry supervisor
         # Run once, not in every module job. The aggregate depends on this matrix
         # result, so supervisor regressions cannot silently pass required checks.

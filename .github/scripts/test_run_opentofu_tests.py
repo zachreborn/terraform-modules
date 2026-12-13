@@ -2,12 +2,30 @@
 
 import contextlib
 import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import run_opentofu_tests as runner
+
+
+def negative_suite(count, json_format=False):
+    """Build actual run blocks, not repeated attributes in an invalid document."""
+    if json_format:
+        return json.dumps(
+            {
+                "run": {
+                    f"case_{number}": {"expect_failures": ["var.value"]}
+                    for number in range(count)
+                }
+            }
+        )
+    return "\n".join(
+        f'run "case_{number}" {{ expect_failures = [var.value] }}'
+        for number in range(count)
+    )
 
 
 class RunnerTests(unittest.TestCase):
@@ -90,18 +108,20 @@ class RunnerTests(unittest.TestCase):
 
     def test_preflight_rejects_whole_inventory_before_execution(self):
         """An oversized later file must not cause a partially executed green run."""
-        for suffix, declaration in [
-            (".tftest.hcl", "  expect_failures = [var.value]\n"),
-            (".tftest.json", '"expect_failures": ["var.value"],\n'),
-        ]:
+        for suffix in runner.SUFFIXES:
             with (
                 self.subTest(suffix=suffix),
                 tempfile.TemporaryDirectory() as temporary,
             ):
                 module = Path(temporary)
-                (module / f"a{suffix}").touch()
+                (module / f"a{suffix}").write_text(
+                    "{}" if suffix.endswith(".json") else "", encoding="utf-8"
+                )
                 (module / f"z{suffix}").write_text(
-                    declaration * (runner.NEGATIVE_CASE_LIMIT + 1),
+                    negative_suite(
+                        runner.NEGATIVE_CASE_LIMIT + 1,
+                        json_format=suffix.endswith(".json"),
+                    ),
                     encoding="utf-8",
                 )
                 with (
@@ -117,7 +137,7 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             module = Path(temporary)
             (module / "a.tftest.hcl").write_text(
-                "expect_failures = [var.value]\n" * runner.NEGATIVE_CASE_LIMIT,
+                negative_suite(runner.NEGATIVE_CASE_LIMIT),
                 encoding="utf-8",
             )
             (module / "b.tftest.hcl").touch()
@@ -129,6 +149,108 @@ class RunnerTests(unittest.TestCase):
             ):
                 self.assertEqual(runner.run_module(module), 0)
             self.assertEqual(supervise.call_count, 2)
+
+    def test_hcl_comments_strings_and_nested_inputs_do_not_consume_budget(self):
+        """Only direct run attributes count, regardless of surrounding examples."""
+        example = "expect_failures = [var.value]\n" * 21
+        text = (
+            "/*\n" + example + "*/\n"
+            "# expect_failures = [var.value]\n"
+            "// expect_failures = [var.value]\n"
+            "variables {\n  example = <<-EXAMPLE\n" + example + "EXAMPLE\n}\n"
+            'run "baseline" {\n'
+            "  variables {\n"
+            '    expect_failures = ["not a run attribute"]\n'
+            '    quoted = "expect_failures = [var.value] \\"quoted\\""\n'
+            "  }\n"
+            "}\n"
+        )
+        self.assertEqual(runner.negative_cases(text), 0)
+        self.assertEqual(runner.negative_cases(text + negative_suite(20)), 20)
+
+    def test_hcl_heredoc_markers(self):
+        """Both heredoc forms, including one-letter markers, remain supported."""
+        for introducer, marker in (("<<", "E"), ("<<-", "EXAMPLE")):
+            with self.subTest(introducer=introducer, marker=marker):
+                text = (
+                    f"variables {{\n  example = {introducer}{marker}\n"
+                    "expect_failures = [var.value]\n"
+                    f"{marker}\n}}\n"
+                )
+                self.assertEqual(runner.negative_cases(text), 0)
+
+    def test_hcl_inline_attribute_comments(self):
+        """Native comments around '=' must not cause parser-only false failures."""
+        for declaration in (
+            "expect_failures /* reason */ = [var.value]",
+            "expect_failures = /* reason */ [var.value]",
+        ):
+            with self.subTest(declaration=declaration):
+                text = f'run "case" {{\n  {declaration}\n}}\n'
+                self.assertEqual(runner.negative_cases(text), 1)
+                self.assertEqual(
+                    runner.negative_cases(text + negative_suite(19)),
+                    runner.NEGATIVE_CASE_LIMIT,
+                )
+
+    def test_json_counts_run_attributes_in_both_block_representations(self):
+        """Ignore nested inputs and strings; decode escaped attribute names."""
+        body = {
+            "expect_failures": ["var.value"],
+            "variables": {
+                "expect_failures": ["not a run attribute"],
+                "example": '"expect_failures": ["var.value"]',
+            },
+        }
+        for runs in ({"case": body}, [{"case": body}], {"case": [body]}):
+            with self.subTest(runs=runs):
+                self.assertEqual(
+                    runner.negative_cases(json.dumps({"run": runs}), json_format=True),
+                    1,
+                )
+        self.assertEqual(
+            runner.negative_cases(
+                r'{"run":{"case":{"\u0065xpect_failures":["var.value"]}}}',
+                json_format=True,
+            ),
+            1,
+        )
+
+    def test_json_budget_boundary(self):
+        """The exact JSON budget is accepted, not only the oversized rejection."""
+        self.assertEqual(
+            runner.negative_cases(
+                negative_suite(20, json_format=True), json_format=True
+            ),
+            20,
+        )
+        self.assertEqual(runner.negative_cases("{}", json_format=True), 0)
+
+    def test_invalid_syntax_fails_before_execution_without_logging_source(self):
+        """Bad syntax or block structure fails closed with redacted diagnostics."""
+        cases = [
+            (".tftest.hcl", 'run "excluded" {'),
+            (".tftest.json", '{"excluded":'),
+            (".tftest.json", '["excluded"]'),
+            (".tftest.json", '{"run":{"excluded":"not a body"}}'),
+        ]
+        for suffix, text in cases:
+            with (
+                self.subTest(suffix=suffix, text=text),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                module = Path(temporary)
+                (module / f"invalid{suffix}").write_text(text, encoding="utf-8")
+                output = io.StringIO()
+                with (
+                    patch.object(runner, "supervise") as supervise,
+                    patch("sys.argv", ["runner", "--module", str(module)]),
+                    contextlib.redirect_stdout(output),
+                ):
+                    self.assertEqual(runner.main(), 2)
+                supervise.assert_not_called()
+                self.assertIn("test_inventory_error", output.getvalue())
+                self.assertNotIn("excluded", output.getvalue())
 
     def test_no_files_is_not_a_silent_success(self):
         """A broken discovery path must not skip required tests."""

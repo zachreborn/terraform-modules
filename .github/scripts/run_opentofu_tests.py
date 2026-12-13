@@ -3,21 +3,80 @@
 After backend-disabled init, run: python3 run_opentofu_tests.py --module MODULE
 Every root/tests native file runs exactly once in a fresh supervised process.
 Keep stateful/dependent runs together; split only independent plan cases when a
-file exceeds the 20-negative-case budget. No runtime rewriting or parser needed.
-The conservative declaration count can reject unusual formatting/string content;
-it must never silently omit tests or convert a failed invocation to success.
+file exceeds the 20-negative-case budget. No runtime rewriting is performed.
+Install requirements.txt beside this script before running. Preflight counts
+parsed run attributes, never examples inside comments, strings or nested inputs.
 """
 
 import argparse
-import re
+import json
+from functools import cache
 from pathlib import Path
 
+import hcl2
+from hcl2.postlexer import PostLexer
+from lark import Lark, Tree
+from lark.exceptions import LarkError
 from resource_telemetry import emit, supervise
 
 NEGATIVE_CASE_LIMIT = 20
 SUFFIXES = (".tftest.hcl", ".tftest.json", ".tofutest.hcl", ".tofutest.json")
-HCL_DECLARATION = r"(?m)^\s*expect_failures\s*="
-JSON_DECLARATION = r'"expect_failures"\s*:'
+
+
+@cache
+def hcl_parser():
+    """Reuse the pinned grammar, accepting native comments around attribute '='."""
+    grammar = Path(hcl2.__file__).with_name("hcl2.lark").read_text(encoding="utf-8")
+    # python-hcl2 8.2.0 omits these legal comment positions. Extend only this
+    # production; do not strip comments, which could corrupt quoted templates.
+    grammar += (
+        "\n%override attribute : _attribute_name new_line_or_comment? "
+        "EQ new_line_or_comment? expression\n"
+    )
+    return Lark(grammar, parser="lalr", postlex=PostLexer())
+
+
+def child_nodes(tree, rule):
+    """Select direct syntax-tree children, never nested input expressions."""
+    return (
+        child
+        for child in tree.children
+        if isinstance(child, Tree) and child.data == rule
+    )
+
+
+def objects(value):
+    """Normalize HCL/JSON block representations without accepting scalar bodies."""
+    values = value if isinstance(value, list) else [value]
+    if not all(isinstance(item, dict) for item in values):
+        raise TypeError("Native test blocks must be objects")
+    return values
+
+
+def negative_cases(text, json_format=False):
+    """Count only expect_failures attributes directly within top-level run bodies."""
+    try:
+        if not json_format:
+            tree = hcl_parser().parse(text + "\n")
+            return sum(
+                attribute.children[0].children[0] == "expect_failures"
+                for block in child_nodes(tree.children[0], "block")
+                if block.children[0].children[0] == "run"
+                for body in child_nodes(block, "body")
+                for attribute in child_nodes(body, "attribute")
+            )
+        document = json.loads(text)
+    except LarkError as error:
+        # Parser diagnostics may include source text; never serialize them.
+        raise ValueError("Invalid native test syntax") from error
+    if not isinstance(document, dict):
+        raise TypeError("Native test document must be an object")
+    return sum(
+        "expect_failures" in body
+        for labels in objects(document.get("run", {}))
+        for bodies in labels.values()
+        for body in objects(bodies)
+    )
 
 
 def discover(module):
@@ -48,8 +107,7 @@ def preflight(module, files):
     counts = []
     for path in files:
         text = (module / path).read_text(encoding="utf-8")
-        pattern = JSON_DECLARATION if path.suffix == ".json" else HCL_DECLARATION
-        count = len(re.findall(pattern, text))
+        count = negative_cases(text, json_format=path.suffix == ".json")
         if count > NEGATIVE_CASE_LIMIT:
             emit(
                 "test_budget_exceeded",
@@ -100,7 +158,7 @@ def main():
     args = parser.parse_args()
     try:
         return run_module(args.module.resolve())
-    except (OSError, ValueError, UnicodeError) as error:
+    except (OSError, TypeError, ValueError, UnicodeError) as error:
         emit("test_inventory_error", error_type=type(error).__name__)
         return 2
 
