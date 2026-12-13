@@ -1,0 +1,2 @@
+# Regenerate: uv pip compile .github/scripts/requirements.in --generate-hashes --output-file .github/scripts/requirements.txt
+python-hcl2==8.2.0
