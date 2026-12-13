@@ -335,7 +335,7 @@ variable "bucket_key_enabled" {
 
 variable "kms_master_key_id" {
   type        = string
-  description = "(Optional) ARN, ID, or alias of an existing KMS key to use for SSE-KMS default encryption. Use this to share one customer managed key across buckets or accounts. If enable_kms_key is also true, enable_kms_key wins: the module creates its own key, encrypts the bucket with it, and ignores this value. Requires sse_algorithm of aws:kms or aws:kms:dsse. When null and sse_algorithm is aws:kms or aws:kms:dsse, S3 uses the AWS managed aws/s3 key."
+  description = "(Optional) ARN, ID, or alias of an existing KMS key to use for SSE-KMS default encryption. Use this to share one customer managed key across buckets or accounts. Cross-account operations require a fully qualified key Amazon Resource Name (ARN); key IDs and aliases are supported for same-account use. Aliases resolve in the requester's account and can select a key owned by the requester rather than the bucket owner. If enable_kms_key is also true, enable_kms_key wins: the module creates its own key, encrypts the bucket with it, and ignores this value. Requires sse_algorithm of aws:kms or aws:kms:dsse. When null and sse_algorithm is aws:kms or aws:kms:dsse, S3 uses the AWS managed aws/s3 key."
   default     = null
 
   validation {
