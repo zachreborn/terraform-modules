@@ -245,6 +245,10 @@ Install its hash-locked parser dependencies first with
 in a virtual environment. CI installs them once per module job. The size guard
 counts parsed `expect_failures` attributes directly within run blocks in native
 HCL and JSON, ignoring comments, strings, and nested input values.
+JSON counting preserves repeated object properties and supports native root/body
+arrays and null labeled bodies; it must not normalize objects through a dictionary
+that silently discards declarations. Assignment comments are supported in both
+block attributes and object entries.
 Keep each file at or below **20 `expect_failures` declarations**; oversized files
 fail preflight before any tests execute. The large validation suites use **10-run
 shards** for additional measured headroom. Split only independent plan cases into

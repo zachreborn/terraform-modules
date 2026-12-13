@@ -25,13 +25,17 @@ SUFFIXES = (".tftest.hcl", ".tftest.json", ".tofutest.hcl", ".tofutest.json")
 
 @cache
 def hcl_parser():
-    """Reuse the pinned grammar, accepting native comments around attribute '='."""
+    """Reuse the pinned grammar, accepting native comments around assignments."""
     grammar = Path(hcl2.__file__).with_name("hcl2.lark").read_text(encoding="utf-8")
-    # python-hcl2 8.2.0 omits these legal comment positions. Extend only this
-    # production; do not strip comments, which could corrupt quoted templates.
+    # python-hcl2 8.2.0 omits these legal comment positions. Extend only these
+    # productions; do not strip comments, which could corrupt quoted templates.
     name_rule = "_attribute_name new_line_or_comment?"
     attribute_rule = f"{name_rule} EQ new_line_or_comment? expression"
     grammar += f"\n%override attribute : {attribute_rule}\n"
+    key_rule = "object_elem_key new_line_or_comment?"
+    value_rule = "new_line_or_comment? expression"
+    object_rule = f"{key_rule} (EQ | COLON) {value_rule}"
+    grammar += f"\n%override object_elem : {object_rule}\n"
     return Lark(grammar, parser="lalr", postlex=PostLexer())
 
 
@@ -42,12 +46,36 @@ def child_nodes(tree, rule):
             yield child
 
 
-def objects(value):
-    """Normalize HCL/JSON block representations without accepting scalar bodies."""
+class JsonObject(tuple):
+    """Retain ordered, repeated JSON properties without conflating arrays/objects."""
+
+
+def json_properties(value, allow_null=False):
+    """Flatten one HCL JSON body/label level, preserving every object property."""
+    if value is None and allow_null:
+        return
     values = value if isinstance(value, list) else [value]
-    if not all(isinstance(item, dict) for item in values):
-        raise TypeError("Native test blocks must be objects")
-    return values
+    for item in values:
+        if not isinstance(item, JsonObject):
+            raise TypeError("Native test bodies and labels must be JSON objects")
+        yield from item
+
+
+def json_negative_cases(document):
+    """Follow the run block's one label level without traversing input expressions."""
+    count = 0
+    for name, labels in json_properties(document):
+        if name != "run":
+            continue
+        for _label, bodies in json_properties(labels):
+            if bodies is None:
+                # Native HCL JSON omits a block whose labeled body is null.
+                continue
+            instances = bodies if isinstance(bodies, list) else [bodies]
+            for body in instances:
+                attributes = json_properties(body, allow_null=True)
+                count += sum(key == "expect_failures" for key, _value in attributes)
+    return count
 
 
 def negative_cases(text, json_format=False):
@@ -62,18 +90,11 @@ def negative_cases(text, json_format=False):
                 for body in child_nodes(block, "body")
                 for attribute in child_nodes(body, "attribute")
             )
-        document = json.loads(text)
+        document = json.loads(text, object_pairs_hook=JsonObject)
     except LarkError as error:
         # Parser diagnostics may include source text; never serialize them.
         raise ValueError("Invalid native test syntax") from error
-    if not isinstance(document, dict):
-        raise TypeError("Native test document must be an object")
-    return sum(
-        "expect_failures" in body
-        for labels in objects(document.get("run", {}))
-        for bodies in labels.values()
-        for body in objects(bodies)
-    )
+    return json_negative_cases(document)
 
 
 def discover(module):
