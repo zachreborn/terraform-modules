@@ -609,6 +609,41 @@ run "workspace_module_wide_consumers_default_is_suppressed_by_sharing" {
 run "provider_configuration_is_allowed_in_module_test_wiring" {
   command = plan
 
+  override_resource {
+    target = module.provider_configuration.scalr_provider_configuration.this["aws_provider_1"]
+    values = {
+      is_used_in_module_test = false
+    }
+  }
+
+  override_resource {
+    target = module.provider_configuration.scalr_provider_configuration.this["aws_provider_2"]
+    values = {
+      is_used_in_module_test = true
+    }
+  }
+
+  override_resource {
+    target = module.provider_configuration.scalr_provider_configuration.this["azurerm_provider_1"]
+    values = {
+      is_used_in_module_test = false
+    }
+  }
+
+  override_resource {
+    target = module.provider_configuration.scalr_provider_configuration.this["google_provider_1"]
+    values = {
+      is_used_in_module_test = true
+    }
+  }
+
+  override_resource {
+    target = module.provider_configuration.scalr_provider_configuration.this["kubernetes"]
+    values = {
+      is_used_in_module_test = false
+    }
+  }
+
   variables {
     aws_is_allowed_in_module_test     = false
     azurerm_is_allowed_in_module_test = true
@@ -683,10 +718,54 @@ run "provider_configuration_is_allowed_in_module_test_wiring" {
     error_message = "A custom entry's per-entry is_allowed_in_module_test: true should be forwarded to the ./provider_configuration submodule."
   }
 
-  # The read-only is_used_in_module_test output is surfaced for every provider type (keys are known at plan time).
+  # Read-only usage is independent of permission to use a configuration in module tests.
   assert {
     condition     = length(output.provider_configuration_is_used_in_module_test) == 5
     error_message = "provider_configuration_is_used_in_module_test should list every provider configuration across all four types."
+  }
+
+  assert {
+    condition = output.provider_configuration_is_used_in_module_test == {
+      aws_provider_1     = false
+      aws_provider_2     = true
+      azurerm_provider_1 = false
+      google_provider_1  = true
+      kubernetes         = false
+    }
+    error_message = "The root output must forward each provider configuration's read-only is_used_in_module_test value, not its ID, allowed setting, or a constant."
+  }
+}
+
+run "google_module_test_default_and_yaml_override" {
+  command = plan
+
+  variables {
+    google_is_allowed_in_module_test = true
+
+    google_provider_config = <<-YAML
+      ---
+      google_default:
+        auth_type: "oidc"
+        project: "my-gcp-project"
+        service_account_email: "scalr@my-gcp-project.iam.gserviceaccount.com"
+        workload_provider_name: "projects/123456789/locations/global/workloadIdentityPools/scalr-pool/providers/scalr-provider"
+      google_override:
+        auth_type: "oidc"
+        project: "my-gcp-project"
+        service_account_email: "scalr@my-gcp-project.iam.gserviceaccount.com"
+        workload_provider_name: "projects/123456789/locations/global/workloadIdentityPools/scalr-pool/providers/scalr-provider"
+        is_allowed_in_module_test: false
+    YAML
+  }
+
+  assert {
+    condition     = output.provider_configuration_is_allowed_in_module_test["google_default"] == true
+    error_message = "A Google entry without a YAML setting must inherit google_is_allowed_in_module_test = true."
+  }
+
+  assert {
+    condition     = output.provider_configuration_is_allowed_in_module_test["google_override"] == false
+    error_message = "An explicit Google YAML false must override the module-wide true default."
   }
 }
 
