@@ -107,14 +107,25 @@ run "accepts_external_key_with_dsse" {
   command = plan
 
   variables {
-    bucket_prefix     = "example-"
-    sse_algorithm     = "aws:kms:dsse"
-    kms_master_key_id = "arn:aws:kms:us-west-2:123456789012:key/external-key-id"
+    bucket_prefix      = "example-"
+    sse_algorithm      = "aws:kms:dsse"
+    kms_master_key_id  = "arn:aws:kms:us-west-2:123456789012:key/external-key-id"
+    bucket_key_enabled = false # S3 Bucket Keys are not supported with DSSE-KMS.
   }
 
   assert {
     condition     = one(aws_s3_bucket_server_side_encryption_configuration.this.rule).apply_server_side_encryption_by_default[0].sse_algorithm == "aws:kms:dsse"
     error_message = "sse_algorithm aws:kms:dsse should be accepted with kms_master_key_id."
+  }
+
+  assert {
+    condition     = one(aws_s3_bucket_server_side_encryption_configuration.this.rule).apply_server_side_encryption_by_default[0].kms_master_key_id == "arn:aws:kms:us-west-2:123456789012:key/external-key-id"
+    error_message = "kms_master_key_id should be passed through when using DSSE-KMS."
+  }
+
+  assert {
+    condition     = one(aws_s3_bucket_server_side_encryption_configuration.this.rule).bucket_key_enabled == false
+    error_message = "S3 Bucket Keys must remain disabled for the DSSE-KMS configuration."
   }
 }
 
