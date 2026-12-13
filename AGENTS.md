@@ -257,6 +257,10 @@ Never separate stateful/dependent run blocks or remove assertions to meet the
 budget. The runner executes the entire discovered inventory, respects `.tofutest`
 overrides, preserves failures, and stops on interruption. This bounds retained
 provider lifetimes; it is not an upstream engine fix or a fixed process-count cap.
+The matrix disables the setup action's `tofu_wrapper` so native exit statuses
+reach supervision unchanged. Interruption is checked again after final process
+cleanup before scheduling can continue. Discovery follows native hidden/backup
+file rules: `#regression.tftest.hcl` is a test, not an editor autosave.
 
 For Python tooling changes, validate Ruff formatting at both the local default
 and the pinned Super-Linter width:

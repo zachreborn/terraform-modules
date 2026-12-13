@@ -211,20 +211,26 @@ def monitor(child, phase, received, interval, grace):
         time.sleep(0.1)
     sample(child.pid, phase)
     code = 128 + received[0] if received else (128 - status if status < 0 else status)
-    emit("exit", phase=phase, exit_code=code)
     return code
 
 
 def supervise(command, phase, interval=5.0, grace=2.0):
     """Return child status, or 128+signal on interruption even if child exits 0."""
-    with interruption_signals() as received, ExitStack() as processes:
+    with interruption_signals() as received:
         emit("start", phase=phase)
-        try:
-            child = processes.enter_context(command_process(command))
-        except OSError as error:
-            emit("launch_failed", phase=phase, errno=error.errno)
-            return 127
-        return monitor(child, phase, received, interval, grace)
+        with ExitStack() as processes:
+            try:
+                child = processes.enter_context(command_process(command))
+            except OSError as error:
+                emit("launch_failed", phase=phase, errno=error.errno)
+                code = 127
+            else:
+                code = monitor(child, phase, received, interval, grace)
+        # Cleanup can receive an interruption after monitor has returned success.
+        # Keep handlers installed until the final status has been computed.
+        code = 128 + received[0] if received else code
+        emit("exit", phase=phase, exit_code=code)
+        return 128 + received[0] if received else code
 
 
 def main():

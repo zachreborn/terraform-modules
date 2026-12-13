@@ -104,7 +104,8 @@ def discover(module):
         if not directory.is_dir():
             continue
         for path in directory.iterdir():
-            ignored = path.name.startswith((".", "#"))
+            autosave = path.name.startswith("#") and path.name.endswith("#")
+            ignored = path.name.startswith(".") or path.name.endswith("~") or autosave
             if not path.is_file() or ignored or not path.name.endswith(SUFFIXES):
                 continue
             terraform_test = path.name.endswith((".tftest.hcl", ".tftest.json"))

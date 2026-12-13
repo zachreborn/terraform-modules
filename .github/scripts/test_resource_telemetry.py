@@ -17,6 +17,13 @@ from unittest.mock import Mock, call, patch
 import resource_telemetry as telemetry
 
 
+@contextlib.contextmanager
+def interrupt_on_cleanup(signum, _command):
+    """Inject a real signal precisely when a fake command context is closing."""
+    yield Mock(pid=42)
+    os.kill(os.getpid(), signum)
+
+
 class MetricsTests(unittest.TestCase):
     """Use synthetic Linux files so collection is testable on any local host."""
 
@@ -188,6 +195,30 @@ class SupervisorTests(unittest.TestCase):
         slept.assert_called_once_with(0.1)
         child.wait.assert_not_called()
 
+    def test_cleanup_interrupt_overrides_completed_command_status(self):
+        """A signal during ExitStack cleanup must survive a completed monitor."""
+        signals = (signal.SIGINT, signal.SIGTERM)
+        previous = {sig: signal.getsignal(sig) for sig in signals}
+        for signum in signals:
+            for status in (0, 23):
+                output = io.StringIO()
+
+                interrupted_cleanup = partial(interrupt_on_cleanup, signum)
+                with (
+                    self.subTest(signal=signum, status=status),
+                    patch.object(telemetry, "command_process", interrupted_cleanup),
+                    patch.object(telemetry, "monitor", return_value=status),
+                    contextlib.redirect_stdout(output),
+                ):
+                    code = telemetry.supervise(["unused"], "test")
+                self.assertEqual(code, 128 + signum)
+                record = output.getvalue().splitlines()[-1]
+                event = json.loads(record.removeprefix("RESOURCE_TELEMETRY "))
+                self.assertEqual(event["event"], "exit")
+                self.assertEqual(event["exit_code"], 128 + signum)
+                for sig, handler in previous.items():
+                    self.assertEqual(signal.getsignal(sig), handler)
+
     def test_child_output_is_not_captured_or_rewritten(self):
         """Leave native test stdout/stderr visible and preserve nonzero exit."""
         program = """import sys
@@ -228,6 +259,8 @@ sys.exit(19)
         programs = [
             ("raise SystemExit(0)", 0),
             ("raise SystemExit(23)", 23),
+            ("raise SystemExit(137)", 137),
+            ("raise SystemExit(143)", 143),
             ("import os,signal; os.kill(os.getpid(), signal.SIGTERM)", 143),
         ]
         for program, expected in programs:

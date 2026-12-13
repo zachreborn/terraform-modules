@@ -4,13 +4,18 @@ import contextlib
 import io
 import json
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import resource_telemetry as telemetry
 import run_opentofu_tests as runner
+from test_resource_telemetry import interrupt_on_cleanup
 
 
 def negative_suite(count, json_format=False):
@@ -103,6 +108,67 @@ class RunnerTests(unittest.TestCase):
                 [call.args for call in supervise.call_args_list],
                 expected,
             )
+
+    def test_hash_prefixed_inventory_preserves_all_native_suffixes(self):
+        """A leading hash alone is not an editor autosave, in root or tests/."""
+        with tempfile.TemporaryDirectory() as temporary:
+            module = Path(temporary)
+            (module / "tests").mkdir()
+            expected = []
+            for directory in (module, module / "tests"):
+                for number, suffix in enumerate(runner.SUFFIXES):
+                    path = directory / f"#regression_{number}{suffix}"
+                    text = "{}" if suffix.endswith(".json") else ""
+                    path.write_text(text, encoding="utf-8")
+                    expected.append(path.relative_to(module))
+                for name in (
+                    ".hidden.tftest.hcl",
+                    "#autosave.tftest.hcl#",
+                    "backup.tftest.hcl~",
+                ):
+                    (directory / name).touch()
+            expected.sort(key=lambda path: path.as_posix())
+            self.assertEqual(runner.discover(module), expected)
+            with (
+                patch.object(runner, "supervise", return_value=0) as supervised,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(runner.run_module(module), 0)
+            filters = [call.args[0][-1] for call in supervised.call_args_list]
+            expected_filters = [f"-filter={path.as_posix()}" for path in expected]
+            self.assertEqual(filters, expected_filters)
+
+    def test_cleanup_interrupt_stops_scheduling(self):
+        """Use real supervision to ensure cleanup cancellation stops later files."""
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with (
+                self.subTest(signal=signum),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                module = Path(temporary)
+                for name in ("a", "b"):
+                    (module / f"{name}.tftest.hcl").touch()
+
+                interrupted_cleanup = partial(interrupt_on_cleanup, signum)
+                supervised = Mock(wraps=runner.supervise)
+                with (
+                    patch.object(telemetry, "command_process", interrupted_cleanup),
+                    patch.object(telemetry, "monitor", return_value=0),
+                    patch.object(runner, "supervise", supervised),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(runner.run_module(module), 128 + signum)
+                self.assertEqual(supervised.call_count, 1)
+
+    def test_matrix_setup_preserves_native_exit_status(self):
+        """The setup action must not normalize signal-related statuses to one."""
+        workflow = Path(runner.__file__).parents[1] / "workflows/test.yml"
+        text = workflow.read_text(encoding="utf-8")
+        matrix = text.split("  test_opentofu_matrix:", 1)[1]
+        matrix = matrix.split("\n  test_opentofu:", 1)[0]
+        setup = matrix.split("uses: opentofu/setup-opentofu@", 1)[1]
+        setup = setup.split("\n      - name:", 1)[0]
+        self.assertIn("          tofu_wrapper: false\n", setup)
 
     def test_interruption_stops_scheduling(self):
         """Never start later process groups after SIGINT/SIGTERM or launch error."""
@@ -360,6 +426,48 @@ class RunnerTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("tofu"), "Native syntax parity requires OpenTofu")
 class NativeSyntaxTests(unittest.TestCase):
     """Compare review regressions with the native parser without any providers."""
+
+    def test_native_hash_prefixed_failure_is_not_skipped(self):
+        """Native and supervised runs must both fail on a hash-prefixed test."""
+        for subdirectory in ("", "tests"):
+            with (
+                self.subTest(directory=subdirectory),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                module = Path(temporary)
+                directory = module / subdirectory
+                directory.mkdir(exist_ok=True)
+                main = 'output "value" { value = "actual" }\n'
+                (module / "main.tf").write_text(main, encoding="utf-8")
+                baseline = 'run "baseline" { command = plan }\n'
+                baseline_path = directory / "baseline.tftest.hcl"
+                baseline_path.write_text(baseline, encoding="utf-8")
+                failing = """
+run "hash_regression" {
+  command = plan
+  assert {
+    condition = output.value == "expected"
+    error_message = "Regression must remain visible"
+  }
+}
+"""
+                failing_path = directory / "#regression.tftest.hcl"
+                failing_path.write_text(failing, encoding="utf-8")
+                commands = [
+                    ["tofu", f"-chdir={module}", "test", "-no-color"],
+                    [sys.executable, "-B", runner.__file__, "--module", str(module)],
+                ]
+                for command in commands:
+                    result = subprocess.run(
+                        command,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("hash_regression", result.stdout)
+                    self.assertIn("1 failed", result.stdout)
 
     def test_native_json_structural_alternatives(self):
         """Prove native execution sees every run in each supported encoding."""
