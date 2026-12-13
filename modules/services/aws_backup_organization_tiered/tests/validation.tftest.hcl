@@ -243,6 +243,24 @@ run "rejects_dr_delete_above_dr_max" {
   expect_failures = [aws_organizations_policy.tiered_backup]
 }
 
+run "rejects_continuous_retention_override_above_35" {
+  command = plan
+
+  variables {
+    backup_tiers = {
+      "1" = {
+        description = "Continuous retention"
+        copy_to_dr  = false
+        rules = [
+          { name = "pitr", schedule = "cron(0 5 * * ? *)", continuous = true, local_delete_after_days = 36, central_delete_after_days = 35 },
+        ]
+      }
+    }
+  }
+
+  expect_failures = [var.backup_tiers]
+}
+
 run "rejects_local_delete_below_staging_retention" {
   command = plan
 

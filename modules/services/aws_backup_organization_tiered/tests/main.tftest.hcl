@@ -477,6 +477,16 @@ run "audit_manager_enabled" {
   }
 
   assert {
+    condition     = aws_backup_report_plan.this[0].report_delivery_channel[0].formats == toset(["CSV"])
+    error_message = "Cross-account and cross-region reports must use CSV only."
+  }
+
+  assert {
+    condition     = aws_backup_report_plan.this[0].report_setting[0].accounts == toset(["ROOT"])
+    error_message = "Organization-wide reports must select ROOT, not ALL."
+  }
+
+  assert {
     condition     = output.audit_framework_arn == "arn:aws:backup:us-west-2:222222222222:framework:tiered_backup_framework" && output.audit_report_plan_arn == "arn:aws:backup:us-west-2:222222222222:report-plan:tiered_backup_report"
     error_message = "Audit Manager outputs should be the framework and report plan ARNs."
   }
@@ -582,5 +592,101 @@ run "per_rule_retention_and_dr" {
   assert {
     condition     = aws_backup_logically_air_gapped_vault.central_dr["1"].max_retention_days == 2555 && aws_backup_logically_air_gapped_vault.central_dr["1"].min_retention_days == 30
     error_message = "DR vault should lock at min dr_retention_days and max dr_max_retention_days."
+  }
+}
+
+run "kms_backup_role_boundaries" {
+  command = plan
+
+  assert {
+    condition     = length(jsondecode(local.kms_key_policy).Statement) == 3
+    error_message = "Key administration, cryptographic use, and service grants must have separate statements."
+  }
+
+  assert {
+    condition = alltrue([
+      for statement in slice(jsondecode(local.kms_key_policy).Statement, 1, 3) :
+      statement.Effect == "Allow" &&
+      statement.Principal == "*" &&
+      statement.Resource == "*" &&
+      statement.Condition.StringEquals["aws:PrincipalOrgID"] == "o-abc123def4" &&
+      toset(statement.Condition.ArnLike["aws:PrincipalArn"]) == toset([
+        "arn:aws:iam::*:role/AWSBackupServiceRole",
+        "arn:aws:iam::222222222222:role/AWSBackupCentralRole",
+        "arn:aws:iam::*:role/aws-service-role/backup.amazonaws.com/AWSServiceRoleForBackup",
+      ])
+    ])
+    error_message = "Both key use and grant creation must require the organization and only the intended backup roles."
+  }
+
+  assert {
+    condition = toset(jsondecode(local.kms_key_policy).Statement[1].Action) == toset([
+      "kms:Encrypt",
+      "kms:Decrypt",
+      "kms:ReEncrypt*",
+      "kms:GenerateDataKey*",
+      "kms:DescribeKey",
+    ])
+    error_message = "The cryptographic-use statement must not allow CreateGrant or key administration."
+  }
+
+  assert {
+    condition     = jsondecode(local.kms_key_policy).Statement[2].Action == "kms:CreateGrant" && jsondecode(local.kms_key_policy).Statement[2].Condition.Bool["kms:GrantIsForAWSResource"] == true
+    error_message = "Grant creation must be isolated and require an integrated AWS service, not a direct caller."
+  }
+}
+
+run "kms_custom_backup_role_paths" {
+  command = plan
+
+  variables {
+    backup_role_name         = "backups/MemberBackup"
+    central_backup_role_name = "CentralBackup"
+    central_backup_role_path = "/backups/"
+  }
+
+  assert {
+    condition = alltrue([
+      for statement in slice(jsondecode(local.kms_key_policy).Statement, 1, 3) :
+      toset(statement.Condition.ArnLike["aws:PrincipalArn"]) == toset([
+        "arn:aws:iam::*:role/backups/MemberBackup",
+        "arn:aws:iam::222222222222:role/backups/CentralBackup",
+        "arn:aws:iam::*:role/aws-service-role/backup.amazonaws.com/AWSServiceRoleForBackup",
+      ])
+    ])
+    error_message = "Key permissions must follow configured backup role names and the central role path."
+  }
+}
+
+run "continuous_and_snapshot_retention_boundaries" {
+  command = plan
+
+  variables {
+    backup_tiers = {
+      "1" = {
+        description = "Retention boundaries"
+        copy_to_dr  = false
+        rules = [
+          { name = "continuous-default", schedule = "cron(0 5 * * ? *)", continuous = true, central_delete_after_days = 35 },
+          { name = "continuous-maximum", schedule = "cron(0 6 * * ? *)", continuous = true, local_delete_after_days = 35, central_delete_after_days = 35 },
+          { name = "snapshot", schedule = "cron(0 7 * * ? *)", local_delete_after_days = 36, central_delete_after_days = 365 },
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition     = jsondecode(output.backup_policy_json).plans["tiered-backup-tier-1"].rules["continuous-default"].lifecycle.delete_after_days["@@assign"] == "10"
+    error_message = "A null continuous retention override must fall back to staging_retention_days."
+  }
+
+  assert {
+    condition     = jsondecode(output.backup_policy_json).plans["tiered-backup-tier-1"].rules["continuous-maximum"].lifecycle.delete_after_days["@@assign"] == "35"
+    error_message = "Continuous rules must accept the 35-day boundary."
+  }
+
+  assert {
+    condition     = jsondecode(output.backup_policy_json).plans["tiered-backup-tier-1"].rules.snapshot.lifecycle.delete_after_days["@@assign"] == "36"
+    error_message = "Snapshot rules must still accept retention above 35 days."
   }
 }

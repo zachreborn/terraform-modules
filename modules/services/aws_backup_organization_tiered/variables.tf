@@ -45,6 +45,7 @@ variable "backup_tiers" {
       local_delete_after_days   - local staging retention for this rule (null = staging_retention_days).
                                   When rules' start windows overlap, AWS Backup runs only the rule with
                                   the longest local retention, so this also sets rule priority.
+                                  Continuous rules cannot retain more than 35 days.
       dr_copy                   - copy into the DR vault when the tier has copy_to_dr.
       dr_delete_after_days      - DR copy retention (null = dr_retention_days). Must be between
                                   dr_retention_days and the tier's DR vault maximum.
@@ -77,6 +78,16 @@ variable "backup_tiers" {
       ]
     ]))
     error_message = "local_delete_after_days must be at least 1."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for tkey, tier in var.backup_tiers : [
+        for rule in tier.rules :
+        rule.continuous && rule.local_delete_after_days != null ? rule.local_delete_after_days <= 35 : true
+      ]
+    ]))
+    error_message = "For continuous rules, local_delete_after_days must not exceed 35 days (the continuous backup maximum)."
   }
 }
 

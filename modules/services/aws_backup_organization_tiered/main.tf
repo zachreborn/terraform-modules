@@ -63,6 +63,12 @@ locals {
     }]
   })
 
+  kms_backup_role_arns = [
+    "arn:aws:iam::*:role/${var.backup_role_name}",
+    "arn:aws:iam::${var.central_account_id}:role${var.central_backup_role_path}${var.central_backup_role_name}",
+    "arn:aws:iam::*:role/aws-service-role/backup.amazonaws.com/AWSServiceRoleForBackup",
+  ]
+
   kms_key_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -82,13 +88,33 @@ locals {
           "kms:Decrypt",
           "kms:ReEncrypt*",
           "kms:GenerateDataKey*",
-          "kms:DescribeKey",
-          "kms:CreateGrant"
+          "kms:DescribeKey"
         ]
         Resource = "*"
         Condition = {
           StringEquals = {
             "aws:PrincipalOrgID" = local.org_id
+          }
+          ArnLike = {
+            "aws:PrincipalArn" = local.kms_backup_role_arns
+          }
+        }
+      },
+      {
+        Sid       = "AllowOrgBackupServiceGrants"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "kms:CreateGrant"
+        Resource  = "*"
+        Condition = {
+          StringEquals = {
+            "aws:PrincipalOrgID" = local.org_id
+          }
+          ArnLike = {
+            "aws:PrincipalArn" = local.kms_backup_role_arns
+          }
+          Bool = {
+            "kms:GrantIsForAWSResource" = true
           }
         }
       }
@@ -399,12 +425,12 @@ resource "aws_backup_report_plan" "this" {
 
   report_delivery_channel {
     s3_bucket_name = var.audit_report_s3_bucket_name
-    formats        = ["CSV", "JSON"]
+    formats        = ["CSV"]
   }
 
   report_setting {
     report_template = "BACKUP_JOB_REPORT"
-    accounts        = ["ALL"]
+    accounts        = ["ROOT"]
     regions         = distinct(concat([var.prod_region, var.dr_region]))
   }
 
