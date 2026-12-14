@@ -75,6 +75,30 @@ module "aws_prod_backups" {
 }
 ```
 
+### Running Alongside the Tiered Backup Policy
+
+The backup selections in this module (`all_except_ec2_and_s3` and `all_ec2`) select every resource in the account. The tag-based tiered organization backup policy selects resources by the `backup-tier` tag. When both are in place, a resource tagged `backup-tier` would be backed up by both plans in the same cycle, with duplicate recovery points and storage cost.
+
+`excluded_tag_key` adds a `StringNotLike aws:ResourceTag/<key> = "*"` condition to both selections, so any resource carrying that key, with any value, is skipped by this module's plans:
+
+- Untagged resources are backed up by this module's plan.
+- Resources tagged `backup-tier` are backed up only by the tiered plan, with that tier's schedule and retention.
+
+Every resource ends up with exactly one backup plan. This lets resources move to the tiered policy one at a time by adding the tag. Kept in place after every resource is tagged, this module's plan also acts as a safety net that still backs up anything a tag was missed on.
+
+The condition matches on the tag key alone, so the exclusion holds no matter which tier value a resource uses. Set `excluded_tag_key = null` to select every resource, as before.
+
+```
+module "aws_prod_backups" {
+    source           = "github.com/zachreborn/terraform-modules//modules/services/aws_backup"
+    providers        = {
+        aws.aws_prod_region = aws.aws_prod_region
+        aws.aws_dr_region   = aws.aws_dr_region
+    }
+    excluded_tag_key = "backup-tier"
+}
+```
+
 _For more examples, please refer to the [Documentation](https://github.com/zachreborn/terraform-modules)_
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
