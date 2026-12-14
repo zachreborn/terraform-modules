@@ -75,6 +75,30 @@ module "aws_prod_backups" {
 }
 ```
 
+### Running Alongside the Tiered Backup Policy
+
+The backup selections in this module (`all_except_ec2_and_s3` and `all_ec2`) select every resource in the account. The tag-based tiered organization backup policy selects resources by the `backup-tier` tag. When both are in place, a resource tagged `backup-tier` would be backed up by both plans in the same cycle, with duplicate recovery points and storage cost.
+
+`excluded_tag_key` adds a `StringNotLike aws:ResourceTag/<key> = "*"` condition to both selections, so any resource carrying that key, with any value, is skipped by this module's plans:
+
+- Untagged resources are backed up by this module's plan.
+- Resources tagged `backup-tier` are backed up only by the tiered plan, with that tier's schedule and retention.
+
+Every resource ends up with exactly one backup plan. This lets resources move to the tiered policy one at a time by adding the tag. Kept in place after every resource is tagged, this module's plan also acts as a safety net that still backs up anything a tag was missed on.
+
+The condition matches on the tag key alone, so the exclusion holds no matter which tier value a resource uses. Set `excluded_tag_key = null` to select every resource, as before.
+
+```
+module "aws_prod_backups" {
+    source           = "github.com/zachreborn/terraform-modules//modules/services/aws_backup"
+    providers        = {
+        aws.aws_prod_region = aws.aws_prod_region
+        aws.aws_dr_region   = aws.aws_dr_region
+    }
+    excluded_tag_key = "backup-tier"
+}
+```
+
 _For more examples, please refer to the [Documentation](https://github.com/zachreborn/terraform-modules)_
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
@@ -148,6 +172,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | <a name="input_dr_cold_storage_after"></a> [dr\_cold\_storage\_after](#input\_dr\_cold\_storage\_after) | (Optional) The number of days after creation that a recovery point is moved to cold storage. Backups transitioned to cold storage must remain in cold storage for at least 90 days. | `number` | `0` | no |
 | <a name="input_ec2_backup_plan_name"></a> [ec2\_backup\_plan\_name](#input\_ec2\_backup\_plan\_name) | (Required) The display name of a backup plan. | `string` | `"ec2_prod_backups"` | no |
 | <a name="input_enable_organization_backup"></a> [enable\_organization\_backup](#input\_enable\_organization\_backup) | (Optional) A boolean to enable or disable the AWS Backup Organization functionality. If set to 'true' this transitions from a single backup plan to organization plan policies. Defaults to false. | `bool` | `false` | no |
+| <a name="input_excluded_tag_key"></a> [excluded\_tag\_key](#input\_excluded\_tag\_key) | (Optional) Resources carrying this tag key, with any value, are excluded from both backup selections. Defaults to backup-tier so resources managed by the tag-based tiered backup policy are not backed up twice. Set to null to select every resource. | `string` | `"backup-tier"` | no |
 | <a name="input_hourly_backup_cold_storage_after"></a> [hourly\_backup\_cold\_storage\_after](#input\_hourly\_backup\_cold\_storage\_after) | (Optional) The number of days after creation that a recovery point is moved to cold storage. Backups transitioned to cold storage must remain in cold storage for at least 90 days. | `number` | `0` | no |
 | <a name="input_hourly_backup_retention"></a> [hourly\_backup\_retention](#input\_hourly\_backup\_retention) | (Required) The hourly backup plan retention in days. By default this is 3 days. | `number` | `3` | no |
 | <a name="input_hourly_backup_schedule"></a> [hourly\_backup\_schedule](#input\_hourly\_backup\_schedule) | (Required) The hourly backup plan schedule in cron format. By default this is set to run every hour at 20 minutes past the hour. | `string` | `"cron(20 * * * ? *)"` | no |
