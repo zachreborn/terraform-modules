@@ -130,6 +130,14 @@ module "app_server_d_drive" {
 }
 ```
 
+### Root Volume Tags and Tag-Based Backups
+
+AWS Backup backs up an EC2 instance as an AMI, which includes snapshots of every volume attached to it, the root volume among them. A tag-based backup selection that matches `backup-tier` also selects EBS volumes carrying that tag on their own. If the root volume inherits `backup-tier` from the instance's `tags`, it is backed up twice each cycle: once inside the instance's AMI and once as a standalone EBS backup.
+
+`root_volume_excluded_tag_keys` (default `["backup-tier"]`) lists keys in `tags` that are not copied to `root_block_device.tags`. Every other key, and `Name`, is still copied. The instance keeps the tag and is backed up with its root volume inside the AMI, and the root volume is not selected again on its own. Standalone EBS volumes can still opt in to tag-based backups by carrying the tag themselves.
+
+Volumes created outside this module, such as with the `ebs_volume` module, are not affected. If a volume like that is attached to an instance tagged `backup-tier`, leave the tag off the volume so it is backed up only as part of the instance's AMI. Set `root_volume_excluded_tag_keys = []` to copy every key in `tags` to the root volume.
+
 _For more examples, please refer to the [Documentation](https://github.com/zachreborn/terraform-modules)_
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
