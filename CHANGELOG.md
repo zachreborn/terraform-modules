@@ -1,5 +1,19 @@
 # Changelog
 
+## [18.1.0](https://github.com/zachreborn/terraform-modules/compare/v18.0.0...v18.1.0) (2026-12-14)
+
+
+### Features
+
+* **aws_backup_organization_tiered:** tag-based tiered org backup (DDT-2160) ([#521](https://github.com/zachreborn/terraform-modules/issues/521)) ([aca7387](https://github.com/zachreborn/terraform-modules/commit/aca73876aade5d4366302a3a06f1f7987de083bf))
+* **s3/bucket:** add kms_master_key_id for an existing KMS key ([#536](https://github.com/zachreborn/terraform-modules/issues/536)) ([8b9a025](https://github.com/zachreborn/terraform-modules/commit/8b9a025d59062978adb40593b0517db343e76d50))
+* **scalr:** wire v3.20.0 attributes through the root module ([#532](https://github.com/zachreborn/terraform-modules/issues/532)) ([255acd5](https://github.com/zachreborn/terraform-modules/commit/255acd53e4f259ce4db22094d6d92aaa605da6ef))
+
+
+### Bug Fixes
+
+* **aws/api_gateway/rest_api:** create_before_destroy on deployment ([#552](https://github.com/zachreborn/terraform-modules/issues/552)) ([b19b622](https://github.com/zachreborn/terraform-modules/commit/b19b622cb94aef84abf01a7898004d792c33bc3e))
+
 ## [18.0.0](https://github.com/zachreborn/terraform-modules/compare/v17.6.0...v18.0.0) (2026-10-29)
 
 
