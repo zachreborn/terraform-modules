@@ -110,6 +110,115 @@ class EnvironmentTests(unittest.TestCase):
         )
 
 
+class ProviderCacheTests(unittest.TestCase):
+    """Check provider reuse stays local without bypassing lock verification."""
+
+    @staticmethod
+    def harness(root, cache):
+        """Create a fixture owner without executing an engine or cloud request."""
+        root.mkdir()
+        module = root / "module"
+        module.mkdir()
+        for name in ("main.tf", "variables.tf", "outputs.tf"):
+            (module / name).write_text("")
+        settings = runner.EngineSettings(
+            "tofu",
+            "6.75.0",
+            cache,
+            "/synthetic/engine",
+        )
+        service = mock.Mock(endpoint="http://localhost:12345", unexpected=[])
+        return runner.Harness(root, module, settings, service)
+
+    def test_relative_cache_mirror_uses_absolute_target(self):
+        """Resolve populated relative caches before linking their packages."""
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            cache = base / "caller-cache"
+            package = cache / "registry.opentofu.org/hashicorp/aws/6.75.0/linux_amd64"
+            package.mkdir(parents=True)
+            (package / "terraform-provider-aws").write_text("synthetic-package")
+            relative = Path(os.path.relpath(cache))
+            with (
+                mock.patch.object(runner.platform, "machine", return_value="x86_64"),
+                mock.patch.object(runner.sys, "platform", "linux"),
+            ):
+                self.harness(base / "run", relative)
+            mirror = base / "run/mirror"
+            linked = mirror / "registry.opentofu.org/hashicorp/aws/6.75.0/linux_amd64"
+            self.assertTrue(linked.readlink().is_absolute())
+            self.assertTrue(linked.is_dir())
+            self.assertEqual(linked.resolve(), package.resolve())
+            self.assertEqual(
+                (linked / "terraform-provider-aws").read_text(),
+                "synthetic-package",
+            )
+
+    def test_cache_miss_uses_private_plugin_cache(self):
+        """Share cold downloads without inheriting or weakening caller settings."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "run"
+            harness = self.harness(root, Path(temporary) / "absent-cache")
+            config = (root / "cli.tfrc").read_text()
+            private_cache = root / "provider-cache"
+            self.assertIn(
+                f"plugin_cache_dir = {json.dumps(str(private_cache))}",
+                config,
+            )
+            self.assertTrue(private_cache.is_dir())
+            self.assertIn("direct {}", config)
+            self.assertEqual(harness.environment["HOME"], str(root))
+            self.assertNotIn("TF_PLUGIN_CACHE_DIR", harness.environment)
+            self.assertNotIn(
+                "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE",
+                harness.environment,
+            )
+
+    def test_subsequent_fixtures_receive_the_first_verified_lock(self):
+        """Reuse the successful initialization lock before later installations."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "run"
+            harness = self.harness(root, Path(temporary) / "absent-cache")
+            locks_seen = []
+            verified_lock = "# synthetic authenticated provider lock\n"
+
+            def initialize(directory, *_arguments):
+                lockfile = directory / ".terraform.lock.hcl"
+                locks_seen.append(lockfile.read_text() if lockfile.exists() else None)
+                lockfile.write_text(verified_lock)
+                return subprocess.CompletedProcess([], 0, "", "")
+
+            with mock.patch.object(harness, "command", side_effect=initialize):
+                harness.fixture("first")
+                harness.fixture("second")
+            self.assertEqual(locks_seen, [None, verified_lock])
+            self.assertEqual(
+                (root / "provider.lock.hcl").read_text(),
+                verified_lock,
+            )
+
+    def test_failed_initialization_does_not_seed_a_shared_lock(self):
+        """Do not promote a partial lock file after an unsuccessful init."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "run"
+            harness = self.harness(root, Path(temporary) / "absent-cache")
+
+            def fail_initialization(directory, *_arguments):
+                (directory / ".terraform.lock.hcl").write_text("# incomplete\n")
+                raise runner.VerificationError("Synthetic initialization failure")
+
+            with (
+                mock.patch.object(
+                    harness,
+                    "command",
+                    side_effect=fail_initialization,
+                ),
+                self.assertRaises(runner.VerificationError),
+            ):
+                harness.fixture("first")
+            self.assertFalse((root / "provider.lock.hcl").exists())
+
+
 class SupervisionTests(unittest.TestCase):
     """Check process-group cleanup and value-free failure diagnostics."""
 

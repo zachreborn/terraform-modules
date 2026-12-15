@@ -165,6 +165,30 @@ class EngineSettings:
     executable: str
 
 
+def provider_installation(root, settings):
+    """Use an absolute warm mirror or an isolated cache for cold downloads."""
+    engine = settings.engine
+    version = settings.version
+    host = "registry.opentofu.org" if engine == "tofu" else "registry.terraform.io"
+    machine = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64"}
+    target = f"{sys.platform}_{machine[platform.machine()]}"
+    mirrors = list(settings.cache.glob(f"*/hashicorp/aws/{version}/{target}"))
+    if mirrors:
+        mirror = root / "mirror" / host / "hashicorp" / "aws" / version / target
+        mirror.parent.mkdir(parents=True)
+        mirror.symlink_to(mirrors[0].resolve(), target_is_directory=True)
+        mirror_path = json.dumps(str(root / "mirror"))
+        installation = "provider_installation { filesystem_mirror { "
+        installation += f"path = {mirror_path} }}"
+        return installation + " }"
+    # Registry verification stays enabled. The first successful init supplies
+    # the lock that allows subsequent fixtures to trust this private cache.
+    private_cache = root / "provider-cache"
+    private_cache.mkdir(mode=0o700)
+    installation = f"plugin_cache_dir = {json.dumps(str(private_cache))}\n"
+    return installation + "provider_installation { direct {} }"
+
+
 class FakeCloudFormation:
     """Small strict AWS Query endpoint, intentionally not a cloud emulator."""
 
@@ -358,24 +382,7 @@ class Harness:
         self.environment["TF_CLI_CONFIG_FILE"] = str(root / "cli.tfrc")
         (root / "empty-config").touch()
         (root / "empty-credentials").touch()
-        engine = settings.engine
-        version = settings.version
-        host = "registry.opentofu.org" if engine == "tofu" else "registry.terraform.io"
-        machine = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64"}
-        target = f"{sys.platform}_{machine[platform.machine()]}"
-        mirrors = list(settings.cache.glob(f"*/hashicorp/aws/{version}/{target}"))
-        if mirrors:
-            mirror = root / "mirror" / host / "hashicorp" / "aws" / version / target
-            mirror.parent.mkdir(parents=True)
-            mirror.symlink_to(mirrors[0], target_is_directory=True)
-            mirror_path = json.dumps(str(root / "mirror"))
-            installation = "provider_installation { filesystem_mirror { "
-            installation += f"path = {mirror_path} }}"
-            installation += " }"
-        else:
-            # Registry downloads are allowed; service operations still use loopback.
-            installation = "provider_installation { direct {} }"
-        (root / "cli.tfrc").write_text(installation)
+        (root / "cli.tfrc").write_text(provider_installation(root, settings))
         self.executable = settings.executable
 
     def command(self, directory, *arguments, expected=(0,)):
@@ -445,7 +452,13 @@ class Harness:
             validate_source(source)
             shutil.copyfile(source, subject / filename)
         self.configuration(directory, adopted)
+        shared_lock = self.root / "provider.lock.hcl"
+        fixture_lock = directory / ".terraform.lock.hcl"
+        if shared_lock.exists():
+            shutil.copyfile(shared_lock, fixture_lock)
         self.command(directory, "init", "-backend=false", "-input=false", "-no-color")
+        if not shared_lock.exists():
+            shutil.copyfile(fixture_lock, shared_lock)
         return directory
 
     def import_fixture(self, directory, address, target=OU, call_as="SELF"):
