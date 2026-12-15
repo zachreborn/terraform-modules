@@ -2,7 +2,9 @@
 # Provider Configuration
 ###########################
 terraform {
-  required_version = ">= 1.0.0"
+  # Cross-input template validation requires Terraform/OpenTofu 1.9.
+  # This also covers the moved block's Terraform 1.1 language requirement.
+  required_version = ">= 1.9.0"
   required_providers {
     aws = {
       source  = "hashicorp/aws"
@@ -72,6 +74,8 @@ resource "aws_cloudformation_stack_set" "this" {
 # These are used to deploy a Stack Set across an AWS Organization based on OU or other parameters.
 
 resource "aws_cloudformation_stack_set_instance" "this" {
+  count = var.ignore_deployment_targets_changes ? 0 : 1
+
   call_as                   = var.call_as
   stack_set_instance_region = var.stack_set_instance_region
   stack_set_name            = aws_cloudformation_stack_set.this.name
@@ -80,5 +84,32 @@ resource "aws_cloudformation_stack_set_instance" "this" {
     account_filter_type     = var.account_filter_type
     accounts_url            = var.accounts_url
     organizational_unit_ids = var.organizational_unit_ids
+  }
+}
+
+# Keep this migration for callers upgrading from the original singleton address.
+moved {
+  from = aws_cloudformation_stack_set_instance.this
+  to   = aws_cloudformation_stack_set_instance.this[0]
+}
+
+resource "aws_cloudformation_stack_set_instance" "ignore_deployment_targets" {
+  count = var.ignore_deployment_targets_changes ? 1 : 0
+
+  call_as                   = var.call_as
+  stack_set_instance_region = var.stack_set_instance_region
+  stack_set_name            = aws_cloudformation_stack_set.this.name
+  deployment_targets {
+    accounts                = var.accounts
+    account_filter_type     = var.account_filter_type
+    accounts_url            = var.accounts_url
+    organizational_unit_ids = var.organizational_unit_ids
+  }
+
+  # Imported target state is not reconstructed by the provider. A clean plan
+  # must not make unsupported replacement/deletion of that state look safe.
+  lifecycle {
+    ignore_changes  = [deployment_targets]
+    prevent_destroy = true
   }
 }

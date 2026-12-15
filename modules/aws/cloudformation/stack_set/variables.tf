@@ -22,7 +22,7 @@ variable "capabilities" {
   type        = list(string)
   default     = null
   validation {
-    condition     = var.capabilities == null || alltrue([for cap in var.capabilities : contains(["CAPABILITY_IAM", "CAPABILITY_NAMED_IAM", "CAPABILITY_AUTO_EXPAND"], cap)])
+    condition     = var.capabilities == null ? true : alltrue([for cap in var.capabilities : contains(["CAPABILITY_IAM", "CAPABILITY_NAMED_IAM", "CAPABILITY_AUTO_EXPAND"], cap)])
     error_message = "capabilities must be null or a list from these options: CAPABILITY_IAM, CAPABILITY_NAMED_IAM, CAPABILITY_AUTO_EXPAND."
   }
 }
@@ -141,6 +141,13 @@ variable "template_url" {
 ###########################
 # Stack Set Instance Variables
 ###########################
+variable "ignore_deployment_targets_changes" {
+  description = "Opt in to guarded adoption of an existing SERVICE_MANAGED StackSet deployment. Ignores deployment_targets changes and prevents planned destruction while the resource block remains configured. Target changes and removal require the documented out-of-band procedure. This does not repair missing provider state or make later replacement safe."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "accounts" {
   description = "A list of AWS account IDs to deploy the stack set instances to."
   type        = list(string)
