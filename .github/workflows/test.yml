@@ -261,12 +261,13 @@ jobs:
           MODULE: ${{ matrix.module }}
         # Real providers, synthetic state, and loopback-only service responses.
         # Initialization may download provider packages; no AWS calls are made.
+        # The outer grace must outlast the inner engine/provider group cleanup.
         run: |
           set -euo pipefail
-          python3 .github/scripts/resource_telemetry.py --phase test -- \
+          python3 .github/scripts/resource_telemetry.py --phase test --grace 15 -- \
             python3 -B .github/scripts/stack_set_lifecycle.py \
               --module "${MODULE}" --provider-version 6.0.0
-          python3 .github/scripts/resource_telemetry.py --phase test -- \
+          python3 .github/scripts/resource_telemetry.py --phase test --grace 15 -- \
             python3 -B .github/scripts/stack_set_lifecycle.py \
               --module "${MODULE}" --provider-version 6.75.0
 
