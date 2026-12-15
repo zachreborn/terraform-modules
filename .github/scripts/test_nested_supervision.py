@@ -231,7 +231,7 @@ class NestedSupervisorTests(unittest.TestCase):
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                encoding="utf-8",
                 start_new_session=True,
             ) as process:
                 try:
