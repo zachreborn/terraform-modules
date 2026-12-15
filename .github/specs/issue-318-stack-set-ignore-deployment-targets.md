@@ -1,6 +1,6 @@
 # Spec: guarded adoption of existing SERVICE_MANAGED StackSet instances
 **Issue:** #318
-**Status:** Revised draft, pending CODEOWNERS review and lifecycle verification
+**Status:** Implementation under review, local provider verification delivered, operational approval remains required
 **Owners:** @zachreborn @Jakeasaurus
 **Type:** Feature with a breaking tool-version requirement
 
@@ -39,8 +39,9 @@ promise of full deployment-target lifecycle management. The implementation must
 not ship until the verification and removal gates in sections 8–10 are met.
 
 ## 2. Non-goals
-- No production module implementation in this specification revision. The only
-  executable additions here are baseline regressions for current behavior.
+- The specification revision in #319 delivered baseline regressions only.
+  That historical revision scope does not prohibit the later implementation
+  explicitly described in sections 3–10 and authorized by the maintainer.
 - No change to the StackSet resource, its template validation, or its outputs.
 - No new instance outputs, map-based interface, or unrelated provider coverage.
 - No automatic import or automatic selection based on the permission model.
@@ -50,7 +51,7 @@ not ship until the verification and removal gates in sections 8–10 are met.
   or entire module block has been removed.
 
 ## 3. Affected module path(s)
-The later implementation will update `modules/aws/cloudformation/stack_set/`:
+The implementation updates `modules/aws/cloudformation/stack_set/`:
 - `variables.tf`: add the explicit adoption flag.
 - `main.tf`: gated instance resources, static lifecycle guards, permanent moved
   block, and the corrected minimum tool version with an explanatory comment.
@@ -101,9 +102,12 @@ identical provider arguments and deployment-target wiring:
 - Keep a permanent `moved` block from
   `aws_cloudformation_stack_set_instance.this` to
   `aws_cloudformation_stack_set_instance.this[0]`.
-- Set `required_version = ">= 1.1.0"` with a comment that moved blocks require
-  Terraform 1.1. Keep `hashicorp/aws >= 6.0.0` unless implementation research
-  identifies a genuinely newer requirement.
+- Set `required_version = ">= 1.9.0"` with a comment that the existing
+  `template_body` validation references `template_url`. Both Terraform and
+  OpenTofu first supported cross-input validation in 1.9.0. This corrects the
+  spec revision's proposed 1.1.0 floor, which only accounted for moved blocks.
+  Keep `hashicorp/aws >= 6.0.0` unless implementation research identifies a
+  genuinely newer requirement.
 
 An explicit moved block documents the address migration. Adding count to a
 singleton can also trigger an implicit move to index zero, so the old claim that
@@ -113,6 +117,8 @@ plan rather than relying on either assumption.
 References:
 - [Lifecycle rules and removal limitations](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle).
 - [Refactoring requirements and implicit count moves](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring).
+- [Terraform 1.9 cross-input validation](https://github.com/hashicorp/terraform/blob/v1.9.0/CHANGELOG.md).
+- [OpenTofu 1.9 cross-input validation](https://github.com/opentofu/opentofu/blob/v1.9.0/CHANGELOG.md).
 
 ### Adoption workflow
 Before import, match the existing StackSet configuration, import the StackSet
@@ -191,15 +197,17 @@ These are runbook requirements, not a claim that this revision has verified a
 production removal procedure. No live cloud operation is authorized by the spec.
 
 ## 5. Breaking-change assessment
-- **Breaking: yes for Terraform 1.0 callers.** Raising the declared minimum to
-  1.1.0 must be included in the implementation's breaking-change/release notes.
-  All supported OpenTofu versions already meet this language requirement.
+- **Breaking: yes for tool versions below 1.9.0.** Correcting the declared
+  minimum must be included in the implementation's breaking-change/release notes.
+  Existing cross-input validation already needs Terraform/OpenTofu 1.9.0,
+  regardless of the moved block. Preserve that validation behavior.
 - With default false and unchanged inputs, compatible toolchains must show no
   remote create/update/delete actions after the address migration. A plan may
   report the address move, so do not promise literally no plan output.
 - Existing callers do not opt into adoption automatically. The new path has
   deliberately restricted destruction and target-management semantics.
-- This spec revision changes no production `.tf` files or tool constraints.
+- The spec-only revision in #319 changed no production `.tf` files or tool
+  constraints. The subsequent implementation makes the changes above.
 
 ## 6. Checkov / tfsec considerations
 - No new suppressions are proposed. Verify scans against the eventual
@@ -210,7 +218,7 @@ production removal procedure. No live cloud operation is authorized by the spec.
 
 ## 7. terraform-docs impact
 The implementation must regenerate `README.md` locally:
-- Requirements: Terraform minimum becomes `>= 1.1.0`.
+- Requirements: Terraform/OpenTofu minimum becomes `>= 1.9.0`.
 - Inputs: add the boolean flag, default false, with lifecycle limitations.
 - Resources: add the adoption resource.
 - Outputs: unchanged.
@@ -222,9 +230,11 @@ No generated documentation changes are needed for baseline tests alone.
 `tests/adoption_baseline.tftest.hcl` uses mocked providers and plan-only runs
 against the current module. It characterizes root targeting, unordered multiple
 unit targets, account filtering, accounts URL wiring, delegated administrator
-propagation, and a deployment region different from the provider region.
-These tests do **not** exercise import, the unimplemented flag, provider read or
+propagation, and explicit deployment-region wiring.
+These baseline tests do **not** exercise import, the adoption branch, provider read or
 delete calls, moved state, or destruction guards.
+The implementation's separate loopback runner verifies deployment-region
+independence against real provider requests.
 
 ### Required implementation regressions
 - Update **every** singleton instance assertion in existing and new tests to the
@@ -261,11 +271,21 @@ with its hash-locked dependencies. The implementation also requires fresh
 terraform-docs and no new Checkov findings.
 
 ## 9. Open questions and approval gates
-- Maintainers must accept the restricted adoption contract and the Terraform
-  minimum-version break before implementation proceeds.
-- Provider-level evidence and the complete coordinated removal/retention
-  runbook remain unverified. They block implementation release, even if all
-  mocked and synthetic-state tests pass.
+- The maintainer authorized implementation after reviewing the issue comments.
+  Review must still accept the restricted adoption contract and the corrected
+  Terraform/OpenTofu 1.9.0 minimum before merge and release.
+- `.github/scripts/stack_set_lifecycle.py` now provides reproducible local
+  evidence with real AWS providers 6.0.0 and 6.75.0 on OpenTofu 1.13.11.
+  Terraform 1.10.0 with provider 6.75.0 also passes the same local scenarios.
+  All nine scenario groups pass, including the missing-state delete failure,
+  guarded plans, legacy migration, and coordinated state handoff.
+  The helper persists an independent imported StackSet operation-preferences
+  setting before importing instances. It does not claim the entire module
+  plans cleanly immediately after separately importing the StackSet.
+- The README contains the coordinated removal/retention runbook. Local fake
+  endpoint results do not establish real account inventory, organization
+  automation behavior, or human operational approval. Review of that runbook
+  remains a release gate even when every automated test passes.
 - If the verified workflow cannot meet these constraints, stop and revise this
   spec or pursue an upstream provider fix. Do not ship an unguarded ignore-only
   workaround or claim that manual state editing fixes the provider.
@@ -276,7 +296,7 @@ terraform-docs and no new Checkov findings.
 2. Implement complementary count gates with equivalent provider arguments.
    The adoption resource must have both static `ignore_changes` and
    `prevent_destroy`. Do not condition lifecycle settings on variables.
-3. Keep the explicit moved block, require Terraform >= 1.1.0 with the reason
+3. Keep the explicit moved block, require Terraform/OpenTofu >= 1.9.0 with the reason
    documented, and publish the compatibility break.
 4. Prove no remote changes for existing default-path state and prove a clean
    adoption plan for imported empty-target state without masking its contents.
