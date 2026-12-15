@@ -254,6 +254,12 @@ jobs:
           python3 .github/scripts/run_opentofu_tests.py --module "${MODULE}"
           echo "::endgroup::"
 
+      - name: WAF offline state-plan regressions
+        if: matrix.module == 'modules/aws/waf'
+        env:
+          TOFU: tofu
+        run: python3 -m unittest discover -s modules/aws/waf/tests -p test_migration.py -v
+
   test_opentofu:
     name: Test OpenTofu
     # Aggregates every upstream job into a single check named "Test OpenTofu" so

@@ -6,7 +6,7 @@
 #
 # See AGENTS.md > Module Design Specifications > Native Test Coverage for the full requirement.
 # Baseline ACL/rule coverage lives in main.tftest.hcl; captcha_config/challenge_config regression
-# coverage lives in captcha_challenge_config.tftest.hcl. Neither of those files is modified here.
+# coverage lives in captcha_challenge_config.tftest.hcl.
 
 mock_provider "aws" {
   mock_resource "aws_wafv2_web_acl" {
@@ -21,8 +21,8 @@ mock_provider "aws" {
 # Valid baseline
 ###########################
 
-run "plan_succeeds_with_captcha_action" {
-  command = plan
+run "captcha_action_and_outputs" {
+  command = apply
 
   variables {
     name = "example-acl"
@@ -47,27 +47,27 @@ run "plan_succeeds_with_captcha_action" {
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).captcha) == 1
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).captcha) == 1
     error_message = "A rule with action = 'captcha' should emit exactly one captcha action block."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).allow) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).allow) == 0
     error_message = "A rule with action = 'captcha' should not emit an allow action block."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).block) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).block) == 0
     error_message = "A rule with action = 'captcha' should not emit a block action block."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).count) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).count) == 0
     error_message = "A rule with action = 'captcha' should not emit a count action block."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).challenge) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).challenge) == 0
     error_message = "A rule with action = 'captcha' should not emit a challenge action block."
   }
 
@@ -113,12 +113,12 @@ run "plan_succeeds_with_challenge_action" {
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["challenge-bad-ips"].action).challenge) == 1
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "challenge-bad-ips"]).action).challenge) == 1
     error_message = "A rule with action = 'challenge' should emit exactly one challenge action block."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["challenge-bad-ips"].action).captcha) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "challenge-bad-ips"]).action).captcha) == 0
     error_message = "A rule with action = 'challenge' should not emit a captcha action block."
   }
 }
@@ -149,17 +149,17 @@ run "allow_action_still_emits_only_allow" {
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["allow-good-ips"].action).allow) == 1
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "allow-good-ips"]).action).allow) == 1
     error_message = "A rule with action = 'allow' should still emit exactly one allow action block (regression guard)."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["allow-good-ips"].action).captcha) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "allow-good-ips"]).action).captcha) == 0
     error_message = "A rule with action = 'allow' should not emit a captcha action block."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["allow-good-ips"].action).challenge) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "allow-good-ips"]).action).challenge) == 0
     error_message = "A rule with action = 'allow' should not emit a challenge action block."
   }
 }
@@ -190,17 +190,17 @@ run "block_action_still_emits_only_block" {
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["block-bad-ips"].action).block) == 1
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "block-bad-ips"]).action).block) == 1
     error_message = "A rule with action = 'block' should still emit exactly one block action block (regression guard)."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["block-bad-ips"].action).captcha) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "block-bad-ips"]).action).captcha) == 0
     error_message = "A rule with action = 'block' should not emit a captcha action block."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["block-bad-ips"].action).challenge) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "block-bad-ips"]).action).challenge) == 0
     error_message = "A rule with action = 'block' should not emit a challenge action block."
   }
 }
@@ -231,17 +231,17 @@ run "count_action_still_emits_only_count" {
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["count-bad-ips"].action).count) == 1
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "count-bad-ips"]).action).count) == 1
     error_message = "A rule with action = 'count' should still emit exactly one count action block (regression guard)."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["count-bad-ips"].action).captcha) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "count-bad-ips"]).action).captcha) == 0
     error_message = "A rule with action = 'count' should not emit a captcha action block."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["count-bad-ips"].action).challenge) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "count-bad-ips"]).action).challenge) == 0
     error_message = "A rule with action = 'count' should not emit a challenge action block."
   }
 }
@@ -273,12 +273,12 @@ run "override_action_rule_emits_no_action_block" {
   }
 
   assert {
-    condition     = length(aws_wafv2_web_acl_rule.this["aws-managed-common-rules"].action) == 0
+    condition     = length(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "aws-managed-common-rules"]).action) == 0
     error_message = "A managed-rule-group rule with no action (action == null) must not emit any action block."
   }
 
   assert {
-    condition     = length(aws_wafv2_web_acl_rule.this["aws-managed-common-rules"].override_action) == 1
+    condition     = length(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "aws-managed-common-rules"]).override_action) == 1
     error_message = "A managed-rule-group rule must still emit exactly one override_action block."
   }
 }
@@ -309,12 +309,12 @@ run "captcha_action_without_custom_request_handling" {
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).captcha) == 1
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).captcha) == 1
     error_message = "The captcha action block should still be present when custom_request_handling is omitted."
   }
 
   assert {
-    condition     = length(one(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).captcha).custom_request_handling) == 0
+    condition     = length(one(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).captcha).custom_request_handling) == 0
     error_message = "custom_request_handling should not be emitted under captcha when omitted from the rule (false side of the nested guard)."
   }
 }
@@ -350,22 +350,22 @@ run "captcha_action_with_custom_request_handling" {
   }
 
   assert {
-    condition     = length(one(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).captcha).custom_request_handling) == 1
+    condition     = length(one(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).captcha).custom_request_handling) == 1
     error_message = "custom_request_handling should be emitted under captcha when set (true side of the nested guard)."
   }
 
   assert {
-    condition     = length(one(one(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).captcha).custom_request_handling).insert_header) == 1
+    condition     = length(one(one(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).captcha).custom_request_handling).insert_header) == 1
     error_message = "insert_header should be emitted exactly once."
   }
 
   assert {
-    condition     = one(one(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).captcha).custom_request_handling).insert_header[0].name == "x-captcha-rule"
+    condition     = one(one(one(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).captcha).custom_request_handling).insert_header).name == "x-captcha-rule"
     error_message = "insert_header's name should equal the caller-supplied value."
   }
 
   assert {
-    condition     = one(one(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).captcha).custom_request_handling).insert_header[0].value == "triggered"
+    condition     = one(one(one(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).captcha).custom_request_handling).insert_header).value == "triggered"
     error_message = "insert_header's value should equal the caller-supplied value."
   }
 }
@@ -402,18 +402,18 @@ run "challenge_action_with_multiple_insert_headers" {
   }
 
   assert {
-    condition     = length(one(one(one(aws_wafv2_web_acl_rule.this["challenge-bad-ips"].action).challenge).custom_request_handling).insert_header) == 2
+    condition     = length(one(one(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "challenge-bad-ips"]).action).challenge).custom_request_handling).insert_header) == 2
     error_message = "Both insert_header entries should be emitted -- the for_each is not single-element-only."
   }
 
   assert {
-    condition     = one(one(one(aws_wafv2_web_acl_rule.this["challenge-bad-ips"].action).challenge).custom_request_handling).insert_header[0].name == "x-challenge-rule"
-    error_message = "The first insert_header's name should round-trip."
+    condition     = contains([for h in one(one(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "challenge-bad-ips"]).action).challenge).custom_request_handling).insert_header : h.name], "x-challenge-rule")
+    error_message = "The x-challenge-rule header should round-trip in the unordered header set."
   }
 
   assert {
-    condition     = one(one(one(aws_wafv2_web_acl_rule.this["challenge-bad-ips"].action).challenge).custom_request_handling).insert_header[1].name == "x-challenge-source"
-    error_message = "The second insert_header's name should round-trip."
+    condition     = contains([for h in one(one(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "challenge-bad-ips"]).action).challenge).custom_request_handling).insert_header : h.name], "x-challenge-source")
+    error_message = "The x-challenge-source header should round-trip in the unordered header set."
   }
 }
 
@@ -448,12 +448,12 @@ run "allow_action_with_custom_request_handling" {
   }
 
   assert {
-    condition     = length(one(one(aws_wafv2_web_acl_rule.this["allow-good-ips"].action).allow).custom_request_handling) == 1
+    condition     = length(one(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "allow-good-ips"]).action).allow).custom_request_handling) == 1
     error_message = "custom_request_handling should be emitted under the pre-existing allow branch."
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["allow-good-ips"].action).captcha) == 0
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "allow-good-ips"]).action).captcha) == 0
     error_message = "custom_request_handling on an allow rule must not cause a captcha block to be emitted."
   }
 }
@@ -489,7 +489,7 @@ run "count_action_with_custom_request_handling" {
   }
 
   assert {
-    condition     = length(one(one(aws_wafv2_web_acl_rule.this["count-bad-ips"].action).count).custom_request_handling) == 1
+    condition     = length(one(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "count-bad-ips"]).action).count).custom_request_handling) == 1
     error_message = "custom_request_handling should be emitted under the pre-existing count branch."
   }
 }
@@ -659,12 +659,12 @@ run "captcha_action_with_explicit_captcha_config" {
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].action).captcha) == 1
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).action).captcha) == 1
     error_message = "The captcha action block should be present alongside an explicit captcha_config."
   }
 
   assert {
-    condition     = one(aws_wafv2_web_acl_rule.this["captcha-bad-ips"].captcha_config).immunity_time_property[0].immunity_time == 120
+    condition     = one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "captcha-bad-ips"]).captcha_config).immunity_time_property[0].immunity_time == 120
     error_message = "captcha_config's immunity_time should reflect the caller-supplied value even when action = 'captcha' triggers the rule."
   }
 }
@@ -700,12 +700,12 @@ run "challenge_action_with_explicit_challenge_config" {
   }
 
   assert {
-    condition     = length(one(aws_wafv2_web_acl_rule.this["challenge-bad-ips"].action).challenge) == 1
+    condition     = length(one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "challenge-bad-ips"]).action).challenge) == 1
     error_message = "The challenge action block should be present alongside an explicit challenge_config."
   }
 
   assert {
-    condition     = one(aws_wafv2_web_acl_rule.this["challenge-bad-ips"].challenge_config).immunity_time_property[0].immunity_time == 90
+    condition     = one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "challenge-bad-ips"]).challenge_config).immunity_time_property[0].immunity_time == 90
     error_message = "challenge_config's immunity_time should reflect the caller-supplied value even when action = 'challenge' triggers the rule."
   }
 }

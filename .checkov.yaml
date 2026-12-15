@@ -134,9 +134,9 @@ skip-check:
   - CKV_AWS_103 # WAF association - optional caller configuration
 
   # WAFv2
-  - CKV_AWS_175 # WAF has associated rules - rules are managed via aws_wafv2_web_acl_rule resources; Checkov static analysis cannot see rules declared outside the aws_wafv2_web_acl block
+  - CKV_AWS_175 # WAF rules are caller-supplied dynamically; static analysis cannot establish the caller's effective rule set
   - CKV_AWS_192 # Log4j CVE-2021-44228 managed rule - caller selects which managed rule groups to enable
-  - CKV_AWS_342 # WAF rule actions - rules support action, override_action, or neither; caller-defined rule set
+  - CKV_AWS_342 # WAF rule actions are caller-supplied dynamically; the module validates action/override_action combinations
 
   # Elastic Beanstalk - checkov runtime crash on these checks
   - CKV_AWS_312 # Checkov crashes evaluating this on aws_elastic_beanstalk_environment

@@ -47,12 +47,12 @@ run "captcha_and_challenge_config_omitted_by_default" {
   }
 
   assert {
-    condition     = length(aws_wafv2_web_acl_rule.this["block-bad-ips"].captcha_config) == 0
+    condition     = length(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "block-bad-ips"]).captcha_config) == 0
     error_message = "captcha_config should not be emitted when omitted from the rule (regression check for the always-emitted bug)."
   }
 
   assert {
-    condition     = length(aws_wafv2_web_acl_rule.this["block-bad-ips"].challenge_config) == 0
+    condition     = length(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "block-bad-ips"]).challenge_config) == 0
     error_message = "challenge_config should not be emitted when omitted from the rule (regression check for the always-emitted bug)."
   }
 }
@@ -95,22 +95,22 @@ run "explicit_captcha_and_challenge_config_emit_blocks" {
   }
 
   assert {
-    condition     = length(aws_wafv2_web_acl_rule.this["block-bad-ips"].captcha_config) == 1
+    condition     = length(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "block-bad-ips"]).captcha_config) == 1
     error_message = "captcha_config should be emitted exactly once when explicitly set."
   }
 
   assert {
-    condition     = one(aws_wafv2_web_acl_rule.this["block-bad-ips"].captcha_config).immunity_time_property[0].immunity_time == 120
+    condition     = one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "block-bad-ips"]).captcha_config).immunity_time_property[0].immunity_time == 120
     error_message = "captcha_config's immunity_time should reflect the caller-supplied value."
   }
 
   assert {
-    condition     = length(aws_wafv2_web_acl_rule.this["block-bad-ips"].challenge_config) == 1
+    condition     = length(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "block-bad-ips"]).challenge_config) == 1
     error_message = "challenge_config should be emitted exactly once when explicitly set."
   }
 
   assert {
-    condition     = one(aws_wafv2_web_acl_rule.this["block-bad-ips"].challenge_config).immunity_time_property[0].immunity_time == 90
+    condition     = one(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "block-bad-ips"]).challenge_config).immunity_time_property[0].immunity_time == 90
     error_message = "challenge_config's immunity_time should reflect the caller-supplied value."
   }
 }
@@ -146,12 +146,12 @@ run "managed_rule_group_rule_plans_without_captcha_or_challenge_blocks" {
   }
 
   assert {
-    condition     = length(aws_wafv2_web_acl_rule.this["aws-managed-common-rules"].captcha_config) == 0
+    condition     = length(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "aws-managed-common-rules"]).captcha_config) == 0
     error_message = "A managed-rule-group rule must not have a captcha_config block (AWS rejects CaptchaConfig on managed rule groups)."
   }
 
   assert {
-    condition     = length(aws_wafv2_web_acl_rule.this["aws-managed-common-rules"].challenge_config) == 0
+    condition     = length(one([for r in aws_wafv2_web_acl.this.rule : r if r.name == "aws-managed-common-rules"]).challenge_config) == 0
     error_message = "A managed-rule-group rule must not have a challenge_config block (AWS rejects ChallengeConfig on managed rule groups)."
   }
 }

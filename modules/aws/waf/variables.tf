@@ -63,7 +63,7 @@ variable "default_action" {
 }
 
 variable "rule" {
-  description = "Map of rules to configure on the WAF WebACL. Use 'action' for IP set and regex rules; use 'override_action' for managed rule group rules. 'action' supports 'allow', 'block', 'count', 'captcha', or 'challenge'. 'custom_request_handling' inserts request headers when the rule's action fires and is not valid with action = 'block' or with override_action-only (managed rule group) rules."
+  description = "Rules managed inline by the ACL. Each rule requires exactly one managed-group, direct/negated IP-set, or rate-based statement. Use action for non-managed statements and override_action for managed groups. Actions support allow, block, count, captcha, or challenge; custom request headers are valid only with allow/count/captcha/challenge."
   type = map(object({
     name            = string
     priority        = number
@@ -76,6 +76,65 @@ variable "rule" {
       }))
     })) # headers WAF inserts into the request when this rule's action fires; valid only when action is "allow", "count", "captcha", or "challenge" — the provider does not accept it on "block"
     statement = object({
+      rate_based_statement = optional(object({
+        aggregate_key_type    = optional(string, "IP")
+        evaluation_window_sec = optional(number, 300)
+        limit                 = number
+        forwarded_ip_config = optional(object({
+          header_name       = string
+          fallback_behavior = string
+        }))
+        custom_key = optional(list(object({
+          asn          = optional(bool, false)
+          forwarded_ip = optional(bool, false)
+          http_method  = optional(bool, false)
+          ip           = optional(bool, false)
+          cookie = optional(object({
+            name = string
+            text_transformation = list(object({
+              priority = number
+              type     = string
+            }))
+          }))
+          header = optional(object({
+            name = string
+            text_transformation = list(object({
+              priority = number
+              type     = string
+            }))
+          }))
+          ja3_fingerprint = optional(object({
+            fallback_behavior = string
+          }))
+          ja4_fingerprint = optional(object({
+            fallback_behavior = string
+          }))
+          label_namespace = optional(object({
+            namespace = string
+          }))
+          query_argument = optional(object({
+            name = string
+            text_transformation = list(object({
+              priority = number
+              type     = string
+            }))
+          }))
+          query_string = optional(object({
+            text_transformation = list(object({
+              priority = number
+              type     = string
+            }))
+          }))
+          uri_path = optional(object({
+            text_transformation = list(object({
+              priority = number
+              type     = string
+            }))
+          }))
+        })), [])
+        # Supported scope-down statements: IP set, NOT IP set, geo, and label.
+        scope_down_statement = optional(any)
+      }))
       managed_rule_group_statement = optional(object({
         name                  = string
         vendor_name           = string
@@ -109,18 +168,125 @@ variable "rule" {
   default = {}
 
   validation {
-    condition     = alltrue([for v in values(var.rule) : v.action == null || contains(["allow", "block", "count", "captcha", "challenge"], v.action)])
+    condition     = alltrue([for v in values(var.rule) : v.action == null ? true : contains(["allow", "block", "count", "captcha", "challenge"], v.action)])
     error_message = "rule[*].action must be one of 'allow', 'block', 'count', 'captcha', or 'challenge'."
   }
 
   validation {
-    condition     = alltrue([for v in values(var.rule) : v.custom_request_handling == null || contains(["allow", "count", "captcha", "challenge"], coalesce(v.action, "block"))])
+    condition     = alltrue([for v in values(var.rule) : v.custom_request_handling == null ? true : contains(["allow", "count", "captcha", "challenge"], coalesce(v.action, "block"))])
     error_message = "rule[*].custom_request_handling is only valid when action is 'allow', 'count', 'captcha', or 'challenge'."
   }
 
   validation {
-    condition     = alltrue([for v in values(var.rule) : v.custom_request_handling == null || length(v.custom_request_handling.insert_header) > 0])
+    condition     = alltrue([for v in values(var.rule) : v.custom_request_handling == null ? true : length(v.custom_request_handling.insert_header) > 0])
     error_message = "rule[*].custom_request_handling.insert_header must contain at least one entry when custom_request_handling is set."
+  }
+
+  validation {
+    condition = alltrue([for r in values(var.rule) : sum([
+      r.statement.managed_rule_group_statement != null ? 1 : 0,
+      r.statement.ip_set_reference_statement != null ? 1 : 0,
+      r.statement.not_statement != null ? 1 : 0,
+      r.statement.rate_based_statement != null ? 1 : 0,
+    ]) == 1])
+    error_message = "Each rule must have exactly one supported top-level statement."
+  }
+
+  validation {
+    condition = alltrue([for r in values(var.rule) :
+      r.statement.managed_rule_group_statement != null ?
+      (r.action == null && contains(["none", "count"], coalesce(r.override_action, "invalid"))) :
+      (r.action != null && r.override_action == null)
+    ])
+    error_message = "Managed groups require override_action = none/count and no action; other statements require action and no override_action."
+  }
+
+  validation {
+    condition = (
+      length(distinct([for r in values(var.rule) : r.name])) == length(var.rule) &&
+      length(distinct([for r in values(var.rule) : r.priority])) == length(var.rule) &&
+      alltrue([for r in values(var.rule) : r.priority >= 0 && floor(r.priority) == r.priority])
+    )
+    error_message = "Rule names and priorities must be unique; priorities must be nonnegative integers."
+  }
+
+  validation {
+    condition = alltrue([for rate in [
+      for r in values(var.rule) : r.statement.rate_based_statement
+      if r.statement.rate_based_statement != null
+      ] : contains(["IP", "FORWARDED_IP", "CUSTOM_KEYS", "CONSTANT"], rate.aggregate_key_type) &&
+      contains([60, 120, 300, 600], rate.evaluation_window_sec) &&
+      rate.limit >= 10 && rate.limit <= 2000000000 && floor(rate.limit) == rate.limit
+    ])
+    error_message = "Rate rules require a supported aggregation type, a 60/120/300/600-second window, and an integer limit from 10 to 2000000000."
+  }
+
+  validation {
+    condition = alltrue([for rate in [
+      for r in values(var.rule) : r.statement.rate_based_statement
+      if r.statement.rate_based_statement != null
+      ] : rate.aggregate_key_type == "CUSTOM_KEYS" ?
+      (length(rate.custom_key) >= 1 && length(rate.custom_key) <= 5) :
+      length(rate.custom_key) == 0
+    ])
+    error_message = "CUSTOM_KEYS requires one to five custom keys; other aggregation types must not set custom_key."
+  }
+
+  validation {
+    condition = alltrue(flatten([for rate in [
+      for r in values(var.rule) : r.statement.rate_based_statement
+      if r.statement.rate_based_statement != null
+      ] : [for key in rate.custom_key :
+      length([for name, value in key : name if value != null && value != false]) == 1
+      ]
+    ]))
+    error_message = "Each custom_key must select exactly one key type."
+  }
+
+  validation {
+    condition = alltrue([for rate in [
+      for r in values(var.rule) : r.statement.rate_based_statement
+      if r.statement.rate_based_statement != null
+      ] : (rate.aggregate_key_type == "FORWARDED_IP" || anytrue([for key in rate.custom_key : key.forwarded_ip])) ?
+      rate.forwarded_ip_config != null : rate.forwarded_ip_config == null
+    ])
+    error_message = "forwarded_ip_config must be set exactly when FORWARDED_IP aggregation or a forwarded_ip custom key is used."
+  }
+
+  validation {
+    condition = alltrue([for rate in [
+      for r in values(var.rule) : r.statement.rate_based_statement
+      if r.statement.rate_based_statement != null
+      ] : rate.forwarded_ip_config == null ? true :
+      (length(trimspace(rate.forwarded_ip_config.header_name)) > 0 &&
+      contains(["MATCH", "NO_MATCH"], rate.forwarded_ip_config.fallback_behavior))
+    ])
+    error_message = "Forwarded IP settings require a nonempty header name and MATCH or NO_MATCH fallback."
+  }
+
+  validation {
+    condition = alltrue([for rate in [
+      for r in values(var.rule) : r.statement.rate_based_statement
+      if r.statement.rate_based_statement != null
+      ] : rate.aggregate_key_type != "CONSTANT" || rate.scope_down_statement != null
+    ])
+    error_message = "CONSTANT aggregation requires scope_down_statement."
+  }
+
+  validation {
+    condition = alltrue([for rate in [
+      for r in values(var.rule) : r.statement.rate_based_statement
+      if r.statement.rate_based_statement != null
+      ] : rate.scope_down_statement == null ? true : try(
+      length(keys(rate.scope_down_statement)) == 1 &&
+      alltrue([for key in keys(rate.scope_down_statement) :
+        contains(["ip_set_reference_statement", "not_statement", "geo_match_statement", "label_match_statement"], key)
+      ]) &&
+      alltrue([for value in values(rate.scope_down_statement) : value != null]),
+      false
+      )
+    ])
+    error_message = "Rate scope-down must contain exactly one nonnull supported statement: IP set, NOT IP set, geo, or label; unsupported statements are rejected."
   }
 }
 
