@@ -1,0 +1,15 @@
+{
+  "name": "api-rate-limit",
+  "priority": 1,
+  "action": "block",
+  "statement": {
+    "rate_based_statement": {
+      "limit": 100
+    }
+  },
+  "visibility_config": {
+    "cloudwatch_metrics_enabled": true,
+    "metric_name": "api-rate-limit",
+    "sampled_requests_enabled": true
+  }
+}

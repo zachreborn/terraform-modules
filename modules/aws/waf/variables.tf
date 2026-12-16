@@ -63,7 +63,7 @@ variable "default_action" {
 }
 
 variable "rule" {
-  description = "Map of rules to configure on the WAF WebACL. Use 'action' for IP set and regex rules; use 'override_action' for managed rule group rules. 'action' supports 'allow', 'block', 'count', 'captcha', or 'challenge'. 'custom_request_handling' inserts request headers when the rule's action fires and is not valid with action = 'block' or with override_action-only (managed rule group) rules."
+  description = "Map of rules to configure on the WAF WebACL. Use 'action' for IP set and source-IP rate-based rules; use 'override_action' for managed rule group rules. 'action' supports 'allow', 'block', 'count', 'captcha', or 'challenge'. 'custom_request_handling' inserts request headers when the rule's action fires and is not valid with action = 'block' or with override_action-only (managed rule group) rules."
   type = map(object({
     name            = string
     priority        = number
@@ -76,6 +76,11 @@ variable "rule" {
       }))
     })) # headers WAF inserts into the request when this rule's action fires; valid only when action is "allow", "count", "captcha", or "challenge" — the provider does not accept it on "block"
     statement = object({
+      rate_based_statement = optional(object({
+        limit                 = number
+        aggregate_key_type    = optional(string, "IP")
+        evaluation_window_sec = optional(number, 300)
+      }))
       managed_rule_group_statement = optional(object({
         name                  = string
         vendor_name           = string
@@ -107,6 +112,48 @@ variable "rule" {
     })
   }))
   default = {}
+
+  validation {
+    condition = alltrue([
+      for v in values(var.rule) : v.statement.rate_based_statement == null ? true : (
+        v.statement.rate_based_statement.aggregate_key_type == "IP"
+      )
+    ])
+    error_message = "rate_based_statement supports aggregate_key_type = 'IP' only."
+  }
+
+  validation {
+    condition = alltrue([
+      for v in values(var.rule) : v.statement.rate_based_statement == null ? true : v.statement.rate_based_statement.limit == null ? false : (
+        v.statement.rate_based_statement.limit >= 10 &&
+        v.statement.rate_based_statement.limit <= 2000000000 &&
+        floor(v.statement.rate_based_statement.limit) == v.statement.rate_based_statement.limit
+      )
+    ])
+    error_message = "rate_based_statement.limit must be an integer between 10 and 2000000000."
+  }
+
+  validation {
+    condition = alltrue([
+      for v in values(var.rule) : v.statement.rate_based_statement == null ? true : (
+        contains([60, 120, 300, 600], v.statement.rate_based_statement.evaluation_window_sec)
+      )
+    ])
+    error_message = "rate_based_statement.evaluation_window_sec must be 60, 120, 300, or 600."
+  }
+
+  validation {
+    condition = alltrue([
+      for v in values(var.rule) : v.statement.rate_based_statement == null ? true : (
+        v.statement.managed_rule_group_statement == null &&
+        v.statement.not_statement == null &&
+        v.statement.ip_set_reference_statement == null &&
+        v.action != null &&
+        v.override_action == null
+      )
+    ])
+    error_message = "A rate-based rule must have action, no override_action, and no other top-level statement."
+  }
 
   validation {
     condition     = alltrue([for v in values(var.rule) : v.action == null || contains(["allow", "block", "count", "captcha", "challenge"], v.action)])

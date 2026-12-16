@@ -248,6 +248,15 @@ resource "aws_wafv2_web_acl_rule" "this" {
   }
 
   statement {
+    dynamic "rate_based_statement" {
+      for_each = each.value.statement.rate_based_statement != null ? [each.value.statement.rate_based_statement] : []
+      content {
+        limit                 = rate_based_statement.value.limit
+        aggregate_key_type    = rate_based_statement.value.aggregate_key_type
+        evaluation_window_sec = rate_based_statement.value.evaluation_window_sec
+      }
+    }
+
     dynamic "managed_rule_group_statement" {
       for_each = each.value.statement.managed_rule_group_statement != null ? [each.value.statement.managed_rule_group_statement] : []
       content {

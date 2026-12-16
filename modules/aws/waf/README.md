@@ -197,6 +197,62 @@ module "waf" {
 }
 ```
 
+### Source-IP rate limit
+
+This example blocks a source IP when its request rate exceeds 100 requests in a
+300-second evaluation window. AWS WAF rate limits are approximate, not exact
+request quotas.
+
+```hcl
+module "api_waf" {
+  source = "github.com/zachreborn/terraform-modules//modules/aws/waf?ref=feat/DDT-4175-waf-rate-limit-nonbreaking"
+
+  name           = "api-waf"
+  default_action = "allow"
+
+  rule = {
+    api_rate_limit = {
+      name     = "api-rate-limit"
+      priority = 1
+      action   = "block"
+      statement = {
+        rate_based_statement = {
+          limit                 = 100
+          aggregate_key_type    = "IP"
+          evaluation_window_sec = 300
+        }
+      }
+      visibility_config = {
+        cloudwatch_metrics_enabled = true
+        metric_name                = "api-rate-limit"
+        sampled_requests_enabled   = true
+      }
+    }
+  }
+}
+```
+
+Only source-IP aggregation is supported by this interface. `aggregate_key_type`
+defaults to `"IP"` and `evaluation_window_sec` defaults to `300`. Supported
+windows are `60`, `120`, `300`, and `600` seconds. `limit` must be an integer from
+`10` through `2000000000`. A rate-based rule requires `action`, cannot use
+`override_action`, and cannot contain another top-level statement. Forwarded-IP
+aggregation, custom keys, constant aggregation, and scope-down statements are
+outside this addition.
+
+This is an additive input extension. Existing callers that omit
+`rate_based_statement` retain the same resource addresses, standalone rule
+ownership, outputs, and defaults, including `default_action = "block"`.
+
+This does **not** work around the standalone-rule CaptchaConfig/ChallengeConfig
+conversion failure reported with AWS provider `6.66.0` in
+[aws_prod_repay PR #36](https://github.com/Sunward-Infrastructure/aws_prod_repay/pull/36).
+No corrected provider version has been verified for this configuration.
+Keep that deployment's inline recovery separate until real-provider testing
+confirms standalone rules work. Mock tests verify module configuration only,
+not provider expansion or live rate-limit enforcement. Do not migrate existing
+inline rules or change ownership as part of a routine upgrade to this addition.
+
 _For more examples, please refer to the [Documentation](https://github.com/zachreborn/terraform-modules)_
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
@@ -228,7 +284,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 
 | Name | Version |
 | ---- | ------- |
-| <a name="provider_aws"></a> [aws](#provider\_aws) | >= 6.0.0 |
+| <a name="provider_aws"></a> [aws](#provider\_aws) | 6.75.0 |
 
 ## Modules
 
@@ -258,7 +314,7 @@ No modules.
 | <a name="input_ip_sets"></a> [ip\_sets](#input\_ip\_sets) | Map of IP sets to create and manage alongside the WAF WebACL. | <pre>map(object({<br/>    name               = string<br/>    description        = optional(string, "IP set created by WAF module")<br/>    ip_address_version = optional(string, "IPV4")<br/>    addresses          = list(string)<br/>  }))</pre> | `{}` | no |
 | <a name="input_logging_configuration"></a> [logging\_configuration](#input\_logging\_configuration) | WAF logging configuration. Set log\_destination\_configs to a list of Kinesis Firehose, CloudWatch Logs, or S3 ARNs. redacted\_fields and logging\_filter are optional. | <pre>object({<br/>    log_destination_configs = list(string)<br/>    redacted_fields = optional(list(object({<br/>      single_header = optional(object({ name = string }))<br/>      uri_path      = optional(object({}))<br/>      query_string  = optional(object({}))<br/>      method        = optional(object({}))<br/>    })), [])<br/>    logging_filter = optional(object({<br/>      default_behavior = string<br/>      filter = list(object({<br/>        behavior    = string<br/>        requirement = string<br/>        condition = list(object({<br/>          action_condition     = optional(object({ action = string }))<br/>          label_name_condition = optional(object({ label_name = string }))<br/>        }))<br/>      }))<br/>    }))<br/>  })</pre> | `null` | no |
 | <a name="input_name"></a> [name](#input\_name) | A friendly name of the WebACL. Must be unique within the AWS region. | `string` | n/a | yes |
-| <a name="input_rule"></a> [rule](#input\_rule) | Map of rules to configure on the WAF WebACL. Use 'action' for IP set and regex rules; use 'override\_action' for managed rule group rules. 'action' supports 'allow', 'block', 'count', 'captcha', or 'challenge'. 'custom\_request\_handling' inserts request headers when the rule's action fires and is not valid with action = 'block' or with override\_action-only (managed rule group) rules. | <pre>map(object({<br/>    name            = string<br/>    priority        = number<br/>    action          = optional(string) # "allow", "block", "count", "captcha", or "challenge" — used for non-managed-rule-group statements<br/>    override_action = optional(string) # "none" or "count" — used with managed_rule_group_statement<br/>    custom_request_handling = optional(object({<br/>      insert_header = list(object({<br/>        name  = string<br/>        value = string<br/>      }))<br/>    })) # headers WAF inserts into the request when this rule's action fires; valid only when action is "allow", "count", "captcha", or "challenge" — the provider does not accept it on "block"<br/>    statement = object({<br/>      managed_rule_group_statement = optional(object({<br/>        name                  = string<br/>        vendor_name           = string<br/>        rule_action_overrides = optional(list(string), []) # rule names to override to count mode<br/>      }))<br/>      not_statement = optional(object({<br/>        ip_set_reference_statement = object({<br/>          arn = string<br/>        })<br/>      }))<br/>      ip_set_reference_statement = optional(object({<br/>        arn = string<br/>      }))<br/>    })<br/>    captcha_config = optional(object({<br/>      immunity_time_property = optional(object({<br/>        immunity_time = optional(number, 300)<br/>      }), { immunity_time = 300 })<br/>    }))<br/>    challenge_config = optional(object({<br/>      immunity_time_property = optional(object({<br/>        immunity_time = optional(number, 300)<br/>      }), { immunity_time = 300 })<br/>    }))<br/>    visibility_config = object({<br/>      cloudwatch_metrics_enabled = bool<br/>      metric_name                = string<br/>      sampled_requests_enabled   = bool<br/>    })<br/>  }))</pre> | `{}` | no |
+| <a name="input_rule"></a> [rule](#input\_rule) | Map of rules to configure on the WAF WebACL. Use 'action' for IP set and source-IP rate-based rules; use 'override\_action' for managed rule group rules. 'action' supports 'allow', 'block', 'count', 'captcha', or 'challenge'. 'custom\_request\_handling' inserts request headers when the rule's action fires and is not valid with action = 'block' or with override\_action-only (managed rule group) rules. | <pre>map(object({<br/>    name            = string<br/>    priority        = number<br/>    action          = optional(string) # "allow", "block", "count", "captcha", or "challenge" — used for non-managed-rule-group statements<br/>    override_action = optional(string) # "none" or "count" — used with managed_rule_group_statement<br/>    custom_request_handling = optional(object({<br/>      insert_header = list(object({<br/>        name  = string<br/>        value = string<br/>      }))<br/>    })) # headers WAF inserts into the request when this rule's action fires; valid only when action is "allow", "count", "captcha", or "challenge" — the provider does not accept it on "block"<br/>    statement = object({<br/>      rate_based_statement = optional(object({<br/>        limit                 = number<br/>        aggregate_key_type    = optional(string, "IP")<br/>        evaluation_window_sec = optional(number, 300)<br/>      }))<br/>      managed_rule_group_statement = optional(object({<br/>        name                  = string<br/>        vendor_name           = string<br/>        rule_action_overrides = optional(list(string), []) # rule names to override to count mode<br/>      }))<br/>      not_statement = optional(object({<br/>        ip_set_reference_statement = object({<br/>          arn = string<br/>        })<br/>      }))<br/>      ip_set_reference_statement = optional(object({<br/>        arn = string<br/>      }))<br/>    })<br/>    captcha_config = optional(object({<br/>      immunity_time_property = optional(object({<br/>        immunity_time = optional(number, 300)<br/>      }), { immunity_time = 300 })<br/>    }))<br/>    challenge_config = optional(object({<br/>      immunity_time_property = optional(object({<br/>        immunity_time = optional(number, 300)<br/>      }), { immunity_time = 300 })<br/>    }))<br/>    visibility_config = object({<br/>      cloudwatch_metrics_enabled = bool<br/>      metric_name                = string<br/>      sampled_requests_enabled   = bool<br/>    })<br/>  }))</pre> | `{}` | no |
 | <a name="input_scope"></a> [scope](#input\_scope) | Specifies whether this is for an AWS CloudFront distribution or a regional application. Valid values are CLOUDFRONT or REGIONAL. | `string` | `"REGIONAL"` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | A map of tags to assign to all resources. | `map(string)` | `{}` | no |
 | <a name="input_token_domains"></a> [token\_domains](#input\_token\_domains) | Specifies the domains to use for CAPTCHA and Challenge token sharing. Required when using CAPTCHA or Challenge across multiple domains. | `list(string)` | `null` | no |
