@@ -193,7 +193,7 @@ resource "aws_lb_listener" "listener" {
               default_action.value.target_group_arn != null ? default_action.value.target_group_arn :
               aws_lb_target_group.target_group[default_action.value.target_group_key].arn
             )
-            weight = 0
+            weight = default_action.value.weight
           }
         }
       }

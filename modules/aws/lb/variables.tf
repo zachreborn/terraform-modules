@@ -223,7 +223,7 @@ variable "target_groups" {
 # Listener Variables
 ###########################
 variable "listeners" {
-  description = "Map of listener configurations"
+  description = "Map of listener configurations. default_action.weight sets the forwarding target-group weight to an integer from 0 to 999 and defaults to 0."
   type = map(object({
     port            = number
     protocol        = string
@@ -252,6 +252,7 @@ variable "listeners" {
 
     default_action = object({
       type             = string
+      weight           = optional(number, 0)
       target_group_key = optional(string, "main") # Key into target_groups map; defaults to "main". Ignored when target_group_arn is set.
       target_group_arn = optional(string)         # Explicit target group ARN (e.g. an externally managed target group); takes precedence over target_group_key when set.
 
@@ -272,6 +273,16 @@ variable "listeners" {
     })
   }))
   default = {}
+
+  validation {
+    condition = alltrue([
+      for listener in values(var.listeners) :
+      listener.default_action.weight >= 0 &&
+      listener.default_action.weight <= 999 &&
+      listener.default_action.weight == floor(listener.default_action.weight)
+    ])
+    error_message = "Each listener default_action.weight must be an integer between 0 and 999."
+  }
 }
 
 # Listener Rule Variables
