@@ -12,6 +12,19 @@ Source buckets should use the existing `s3/bucket` module with `enable_s3_bucket
 
 ## Usage
 
+### Cryptographic boundary (2026-12-19)
+
+Keep this composition's AES256/SSE-S3 log-destination encryption; do not replace
+it with an asymmetric ML-KEM/ML-DSA storage key. Storage encryption and SSL
+enforcement do not prove hybrid management TLS. Automatic endpoint server
+support depends on compatible clients and actual endpoint/partition coverage;
+provider transport remains [#572](https://github.com/zachreborn/terraform-modules/issues/572).
+Prerequisites remain source bucket log delivery permissions and a compatible
+destination. These documentation-only notes change no resources or defaults,
+and require no storage/key rollback. See the
+[AWS inventory](https://aws.amazon.com/security/post-quantum-cryptography/aws-pq-readiness-confidentiality/)
+and [migration/integration guide](../../../../docs/post-quantum-readiness.md).
+
 ```hcl
 module "s3_access_logs" {
   source = "github.com/zachreborn/terraform-modules//modules/aws/s3/access_log_bucket"

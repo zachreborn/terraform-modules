@@ -57,6 +57,20 @@
 
 ## Usage
 
+### Cryptographic boundaries (2026-12-19)
+
+Secret storage KMS/rotation and replication controls remain unchanged and
+symmetric; they do not select management or application TLS key exchange.
+Automatic server-side hybrid endpoint support needs a compatible actual
+client/runtime and verified region/partition endpoint coverage. Released
+provider ML-KEM disablement remains
+[#572](https://github.com/zachreborn/terraform-modules/issues/572).
+No keys/secrets are replaced or disclosed by these documentation-only notes,
+and caller prerequisites/rollback remain unchanged. Preserve certificate
+verification and existing secret-handling protections.
+See the [AWS service inventory](https://aws.amazon.com/security/post-quantum-cryptography/aws-pq-readiness-confidentiality/)
+and [migration/integration guide](../../../docs/post-quantum-readiness.md).
+
 ### Write-only secret value (recommended)
 
 Use `secret_values_wo` for anything genuinely sensitive. The value is sent straight to AWS and never

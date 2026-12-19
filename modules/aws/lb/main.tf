@@ -2,7 +2,8 @@
 # Provider Configuration
 ###########################
 terraform {
-  required_version = ">= 1.0.0"
+  # Optional object attributes require Terraform/OpenTofu language compatibility >= 1.3.
+  required_version = ">= 1.3.0"
   required_providers {
     aws = {
       source  = "hashicorp/aws"
@@ -19,6 +20,17 @@ locals {
   is_application      = var.load_balancer_type == "application"
   is_network          = var.load_balancer_type == "network"
   use_subnet_mappings = var.subnet_mappings != null && length(var.subnet_mappings) > 0
+  listener_terminates_tls = {
+    for key, listener in var.listeners : key => (
+      listener.protocol == null ? false : contains(["HTTPS", "TLS"], listener.protocol)
+    )
+  }
+  listener_ssl_policies = tomap({
+    for key, listener in var.listeners : key => (
+      local.listener_terminates_tls[key] ?
+      (listener.ssl_policy != null ? listener.ssl_policy : "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09") : null
+    )
+  })
 }
 
 ###########################################################
@@ -154,8 +166,15 @@ resource "aws_lb_listener" "listener" {
   protocol          = each.value.protocol
 
   # SSL/TLS settings
-  ssl_policy      = each.value.ssl_policy
+  ssl_policy      = local.listener_ssl_policies[each.key]
   certificate_arn = each.value.certificate_arn
+
+  lifecycle {
+    precondition {
+      condition     = local.listener_terminates_tls[each.key] || each.value.ssl_policy == null
+      error_message = "ssl_policy can only be supplied for HTTPS or TLS terminating listeners."
+    }
+  }
 
   # Application Load Balancer specific settings
   alpn_policy = local.is_application ? each.value.alpn_policy : null

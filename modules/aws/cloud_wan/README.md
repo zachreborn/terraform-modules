@@ -65,6 +65,18 @@
 
 This directory contains sub-modules for building AWS Cloud WAN infrastructure. Each sub-module focuses on a specific component of Cloud WAN, following the same modular pattern as the `transit_gateway` modules.
 
+### Cryptographic applicability (2026-12-19)
+
+The root module directly manages global-network/TGW registrations. It has no
+VPN child-module call and gains no synthetic PQ toggle or output. The separate
+[VPN attachment](vpn_attachment/README.md) manages classical tunnel proposals;
+hybrid additional rounds remain [provider-blocked](https://github.com/hashicorp/terraform-provider-aws/issues/51497).
+Tunnel-less/NO_ENCAP transport is not encryption or hybrid key establishment.
+Prerequisites remain the caller's existing networks, gateways and peer
+configuration. This documentation changes no resources or constraints, so no
+cutover/rollback is needed here. See [AWS VPN options](https://docs.aws.amazon.com/vpn/latest/s2svpn/tunnel-configure.html)
+and the [inventory and approval-gated integration guide](../../../docs/post-quantum-readiness.md).
+
 ## Sub-modules
 
 ### [global_network](./global_network/)

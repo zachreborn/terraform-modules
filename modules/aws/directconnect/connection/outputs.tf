@@ -3,6 +3,11 @@ output "arn" {
   value       = aws_dx_connection.this.arn
 }
 
+output "encryption_mode" {
+  description = "The service-reported MACsec encryption mode; not proof of encrypted traffic, end-to-end confidentiality, or ML-KEM negotiation."
+  value       = aws_dx_connection.this.encryption_mode
+}
+
 output "id" {
   description = "The ID of the Direct Connect connection."
   value       = aws_dx_connection.this.id

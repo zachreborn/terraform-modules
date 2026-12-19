@@ -7,6 +7,18 @@ permission, role, certificate, DNS record or log group is created implicitly.
 
 ## Prerequisites and versions
 
+### Post-quantum boundary (2026-12-19)
+
+HTTP/WebSocket v2 supports `TLS_1_2`, not REST enhanced `SecurityPolicy_*`
+configuration. Keep the existing rejection of REST-only policy strings; no
+new PQ output, provider floor or interface is introduced here. Client ingress,
+integration egress and certificate/mTLS authentication are independent.
+See the [AWS restrictions](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-security-policies.html),
+[support follow-up #568](https://github.com/zachreborn/terraform-modules/issues/568)
+and [inventory/integration guide](../../../../docs/post-quantum-readiness.md).
+This documentation changes no resources; keep existing caller configuration
+for deferral/rollback. No live negotiation has been verified.
+
 - OpenTofu is the default runner. The module language minimum is Terraform
   1.3.0 (optional object defaults; also covers resource preconditions).
 - AWS provider `hashicorp/aws >= 6.29.0`: domain `routing_mode` first appears in
