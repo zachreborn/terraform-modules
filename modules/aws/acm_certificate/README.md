@@ -62,6 +62,20 @@
 
 ## Usage
 
+### Certificate authentication is not key establishment (2026-12-19)
+
+Retain `key_algorithm = "EC_prime256v1"`; these notes neither replace
+certificates nor migrate signatures to ML-DSA. Hybrid TLS KEX is configured at
+the consuming listener/service and requires compatible clients independently.
+ACM management endpoint server support is automatic only for compatible
+clients and verified endpoint/partition coverage; provider transport remains
+[unverified/blocked](https://github.com/zachreborn/terraform-modules/issues/572).
+Prerequisites remain domain ownership/validation and certificate-region
+requirements of each consumer. This documentation changes no resources,
+constraints or certificate rollback procedure.
+See [ACM characteristics](https://docs.aws.amazon.com/acm/latest/userguide/acm-certificate-characteristics.html)
+and the [inventory/integration guide](../../../docs/post-quantum-readiness.md).
+
 ```
 module "cert_example_com" {
     source = "github.com/zachreborn/terraform-modules//modules/aws/acm_certificate"

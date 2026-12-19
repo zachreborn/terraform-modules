@@ -3,6 +3,11 @@ output "id" {
   value       = aws_lb.load_balancer.id
 }
 
+output "listener_ssl_policies" {
+  description = "Effective configured policy per listener key; null for non-terminating protocols. Not evidence of negotiated hybrid key exchange."
+  value       = local.listener_ssl_policies
+}
+
 output "arn" {
   description = "The ARN of the load balancer"
   value       = aws_lb.load_balancer.arn

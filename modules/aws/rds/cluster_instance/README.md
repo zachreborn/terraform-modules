@@ -62,6 +62,21 @@
 
 ## Usage
 
+### Post-quantum SQL boundary (2026-12-19)
+
+Caller-selected engine/version, cluster identifier and instance parameter-group
+association remain unchanged. Aurora PostgreSQL 18 hybrid `ssl_groups` belongs
+in an `aurora-postgresql18` **cluster** parameter group, not an Aurora instance
+group. Prerequisites are compatible engine/region and actual TLS 1.3 application
+drivers; [Aurora guidance](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraPostgreSQL.Security.html)
+does not make Performance Insights/storage KMS settings transport controls.
+RDS Proxy hybrid support remains [unsupported](https://github.com/zachreborn/terraform-modules/issues/569).
+Use [parameter-group examples](../cluster_parameter_group/README.md) and the
+[inventory/integration guide](../../../../docs/post-quantum-readiness.md).
+These notes do not upgrade engines or replace resources. Group attachments and
+static parameters need a reviewed maintenance window; roll back group
+`ssl_groups` explicitly to `prime256v1:X25519` and test new writer/reader sessions.
+
 ```
 module "webapp_prod_db_instances" {
   source = "github.com/zachreborn/terraform-modules//modules/aws/rds/cluster_instance"

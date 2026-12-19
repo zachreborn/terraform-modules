@@ -1,6 +1,26 @@
 ###########################
 # API Gateway Outputs
 ###########################
+output "rest_api_security_policy" {
+  description = "Effective execute-api security policy configuration, not negotiated key exchange."
+  value       = aws_api_gateway_rest_api.this.security_policy
+}
+
+output "endpoint_access_mode" {
+  description = "Effective execute-api access mode; null for legacy policies."
+  value       = local.api_enhanced_policy ? aws_api_gateway_rest_api.this.endpoint_access_mode : null
+}
+
+output "domain_security_policy" {
+  description = "Effective independent custom-domain security policy, or null when absent; not negotiation evidence."
+  value       = var.domain_name != null ? aws_api_gateway_domain_name.this[0].security_policy : null
+}
+
+output "domain_endpoint_access_mode" {
+  description = "Effective custom-domain access mode; null for legacy policies or absent domains."
+  value       = var.domain_name != null && local.domain_enhanced_policy ? aws_api_gateway_domain_name.this[0].endpoint_access_mode : null
+}
+
 output "api_id" {
   description = "ID of the REST API"
   value       = aws_api_gateway_rest_api.this.id

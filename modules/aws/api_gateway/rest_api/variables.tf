@@ -11,6 +11,38 @@ variable "api_key_source" {
   }
 }
 
+variable "rest_api_security_policy" {
+  description = "Execute-api endpoint security policy, independent of the custom domain. Null selects the REGIONAL/PRIVATE hybrid policy or the EDGE-family policy without changing endpoint placement. Configuration is not negotiation evidence."
+  type        = string
+  default     = null
+  validation {
+    condition = var.rest_api_security_policy == null ? true : contains([
+      "TLS_1_0", "TLS_1_2",
+      "SecurityPolicy_TLS13_1_3_2025_09",
+      "SecurityPolicy_TLS13_1_3_FIPS_2025_09",
+      "SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09",
+      "SecurityPolicy_TLS13_1_2_FIPS_PQ_2025_09",
+      "SecurityPolicy_TLS13_1_2_FIPS_PFS_PQ_2025_09",
+      "SecurityPolicy_TLS13_1_2_PQ_2025_09",
+      "SecurityPolicy_TLS13_1_2_2021_06",
+      "SecurityPolicy_TLS13_2025_EDGE",
+      "SecurityPolicy_TLS12_PFS_2025_EDGE",
+      "SecurityPolicy_TLS12_2018_EDGE",
+    ], var.rest_api_security_policy)
+    error_message = "rest_api_security_policy must be null or an exact released API Gateway security policy name."
+  }
+}
+
+variable "endpoint_access_mode" {
+  description = "Execute-api enhanced-policy access mode: BASIC for migration, STRICT for endpoint-type/SNI matching. Ignored/omitted for legacy policies; STRICT to BASIC can cause about 15 minutes of unavailability."
+  type        = string
+  default     = "BASIC"
+  validation {
+    condition     = var.endpoint_access_mode == null ? false : contains(["BASIC", "STRICT"], var.endpoint_access_mode)
+    error_message = "endpoint_access_mode must be BASIC or STRICT, not null or empty."
+  }
+}
+
 variable "binary_media_types" {
   description = "A list of binary media types supported by the Rest API."
   type        = list(string)
@@ -18,7 +50,7 @@ variable "binary_media_types" {
 }
 
 variable "body" {
-  description = "The body of the API definition in JSON format."
+  description = "The API definition in JSON format. Typed rest_api_security_policy and endpoint_access_mode own the corresponding OpenAPI extensions and overwrite conflicting body values; legacy policies remove the mode extension."
   type        = string
   default     = null
 }
@@ -42,6 +74,11 @@ variable "endpoint_configuration" {
     vpc_endpoint_ids = optional(list(string)) # List of VPC endpoint IDs for private endpoints. Only supported if the type is 'PRIVATE'.
   })
   default = null
+
+  validation {
+    condition     = var.endpoint_configuration == null ? true : try(length(var.endpoint_configuration.types) == 1 && alltrue([for t in var.endpoint_configuration.types : contains(["EDGE", "REGIONAL", "PRIVATE"], t)]), false)
+    error_message = "endpoint_configuration.types must contain exactly one of EDGE, REGIONAL, or PRIVATE."
+  }
 }
 
 variable "minimum_compression_size" {
@@ -521,7 +558,7 @@ variable "domain_name" {
 }
 
 variable "certificate_arn" {
-  description = "ARN of the ACM certificate for the custom domain. Must be created separately using the acm_certificate module."
+  description = "Externally validated ACM certificate ARN for the custom domain. EDGE uses certificate_arn (certificate in us-east-1); other endpoint types retain regional_certificate_arn wiring."
   type        = string
   default     = null
 }
@@ -563,22 +600,44 @@ variable "bucket_name" {
 }
 
 variable "security_policy" {
-  description = "Security policy for the custom domain. Valid values: TLS_1_0, TLS_1_2"
+  description = "Independent custom-domain policy. Null selects the REGIONAL/PRIVATE hybrid or EDGE-family policy; mTLS selects legacy TLS_1_2. Enhanced policies are incompatible with mTLS. Legacy overrides omit access mode."
   type        = string
-  default     = "TLS_1_2"
+  default     = null
   validation {
-    condition     = contains(["TLS_1_0", "TLS_1_2"], var.security_policy)
-    error_message = "Security policy must be either TLS_1_0 or TLS_1_2."
+    condition = var.security_policy == null ? true : contains([
+      "TLS_1_0", "TLS_1_2",
+      "SecurityPolicy_TLS13_1_3_2025_09",
+      "SecurityPolicy_TLS13_1_3_FIPS_2025_09",
+      "SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09",
+      "SecurityPolicy_TLS13_1_2_FIPS_PQ_2025_09",
+      "SecurityPolicy_TLS13_1_2_FIPS_PFS_PQ_2025_09",
+      "SecurityPolicy_TLS13_1_2_PQ_2025_09",
+      "SecurityPolicy_TLS13_1_2_2021_06",
+      "SecurityPolicy_TLS13_2025_EDGE",
+      "SecurityPolicy_TLS12_PFS_2025_EDGE",
+      "SecurityPolicy_TLS12_2018_EDGE",
+    ], var.security_policy)
+    error_message = "security_policy must be null or an exact released API Gateway security policy name."
+  }
+}
+
+variable "domain_endpoint_access_mode" {
+  description = "Independent custom-domain enhanced-policy access mode, BASIC or STRICT. Legacy policies (including contextual mTLS) omit this provider argument."
+  type        = string
+  default     = "BASIC"
+  validation {
+    condition     = var.domain_endpoint_access_mode == null ? false : contains(["BASIC", "STRICT"], var.domain_endpoint_access_mode)
+    error_message = "domain_endpoint_access_mode must be BASIC or STRICT, not null or empty."
   }
 }
 
 variable "endpoint_configuration_types" {
-  description = "List of endpoint types for the custom domain. Valid values: EDGE, REGIONAL, PRIVATE"
+  description = "Exactly one custom-domain endpoint type: EDGE, REGIONAL, or PRIVATE. Independent of the execute-api endpoint type; mTLS requires REGIONAL."
   type        = list(string)
   default     = ["REGIONAL"]
   validation {
-    condition     = alltrue([for t in var.endpoint_configuration_types : contains(["EDGE", "REGIONAL", "PRIVATE"], t)])
-    error_message = "All endpoint configuration types must be one of: EDGE, REGIONAL, PRIVATE."
+    condition     = try(length(var.endpoint_configuration_types) == 1 && alltrue([for t in var.endpoint_configuration_types : contains(["EDGE", "REGIONAL", "PRIVATE"], t)]), false)
+    error_message = "endpoint_configuration_types must contain exactly one of EDGE, REGIONAL, or PRIVATE."
   }
 }
 

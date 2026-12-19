@@ -69,51 +69,72 @@ variable "static_routes_only" {
 
 variable "tunnel_ike_versions" {
   type        = list(string)
-  description = "(Optional) The IKE versions that are permitted for the VPN tunnels. Valid values are ikev1 | ikev2."
+  description = "(Optional) The IKE versions that are permitted for the VPN tunnels. Valid values are ikev1 | ikev2. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["ikev2"]
   validation {
-    condition = alltrue([
-      for version in var.tunnel_ike_versions :
-      can(index(["ikev1", "ikev2"], version))
-    ])
-    error_message = "tunnel_ike_versions must contain only ikev1 or ikev2."
+    condition     = try(length(var.tunnel_ike_versions) > 0 && alltrue([for value in var.tunnel_ike_versions : contains(["ikev1", "ikev2"], value)]), false)
+    error_message = "Tunnel_ike_versions must be non-empty and contain only ikev1 or ikev2."
   }
 }
 
 variable "tunnel_phase1_dh_group_numbers" {
   type        = list(string)
-  description = "(Optional) DH group numbers for Phase 1. Valid values are 2, 14-24."
+  description = "(Optional) DH group numbers for Phase 1. Valid values are 2, 14-24. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"]
+  validation {
+    condition     = try(length(var.tunnel_phase1_dh_group_numbers) > 0 && alltrue([for value in var.tunnel_phase1_dh_group_numbers : contains(["2", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"], value)]), false)
+    error_message = "Tunnel_phase1_dh_group_numbers must be non-empty and contain only classical DH groups 2 or 14-24; ML-KEM methods are not classical DH groups."
+  }
 }
 
 variable "tunnel_phase1_encryption_algorithms" {
   type        = list(string)
-  description = "(Optional) Encryption algorithms for Phase 1. Valid values are AES128, AES256, AES128-GCM-16, AES256-GCM-16."
+  description = "(Optional) Encryption algorithms for Phase 1. Valid values are AES128, AES256, AES128-GCM-16, AES256-GCM-16. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["AES256", "AES256-GCM-16"]
+  validation {
+    condition     = try(length(var.tunnel_phase1_encryption_algorithms) > 0 && alltrue([for value in var.tunnel_phase1_encryption_algorithms : contains(["AES128", "AES256", "AES128-GCM-16", "AES256-GCM-16"], value)]), false)
+    error_message = "Tunnel_phase1_encryption_algorithms must be non-empty and contain only AES128, AES256, AES128-GCM-16 or AES256-GCM-16."
+  }
 }
 
 variable "tunnel_phase1_integrity_algorithms" {
   type        = list(string)
-  description = "(Optional) Integrity algorithms for Phase 1. Valid values are SHA1, SHA2-256, SHA2-384, SHA2-512."
+  description = "(Optional) Integrity algorithms for Phase 1. Valid values are SHA1, SHA2-256, SHA2-384, SHA2-512. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["SHA2-256", "SHA2-384", "SHA2-512"]
+  validation {
+    condition     = try(length(var.tunnel_phase1_integrity_algorithms) > 0 && alltrue([for value in var.tunnel_phase1_integrity_algorithms : contains(["SHA1", "SHA2-256", "SHA2-384", "SHA2-512"], value)]), false)
+    error_message = "Tunnel_phase1_integrity_algorithms must be non-empty and contain only SHA1, SHA2-256, SHA2-384 or SHA2-512."
+  }
 }
 
 variable "tunnel_phase2_dh_group_numbers" {
   type        = list(string)
-  description = "(Optional) DH group numbers for Phase 2. Valid values are 2, 5, 14-24."
+  description = "(Optional) DH group numbers for Phase 2. Valid values are 2, 5, 14-24. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"]
+  validation {
+    condition     = try(length(var.tunnel_phase2_dh_group_numbers) > 0 && alltrue([for value in var.tunnel_phase2_dh_group_numbers : contains(["2", "5", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"], value)]), false)
+    error_message = "Tunnel_phase2_dh_group_numbers must be non-empty and contain only classical DH groups 2, 5 or 14-24; ML-KEM methods are not classical DH groups."
+  }
 }
 
 variable "tunnel_phase2_encryption_algorithms" {
   type        = list(string)
-  description = "(Optional) Encryption algorithms for Phase 2. Valid values are AES128, AES256, AES128-GCM-16, AES256-GCM-16."
+  description = "(Optional) Encryption algorithms for Phase 2. Valid values are AES128, AES256, AES128-GCM-16, AES256-GCM-16. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["AES256", "AES256-GCM-16"]
+  validation {
+    condition     = try(length(var.tunnel_phase2_encryption_algorithms) > 0 && alltrue([for value in var.tunnel_phase2_encryption_algorithms : contains(["AES128", "AES256", "AES128-GCM-16", "AES256-GCM-16"], value)]), false)
+    error_message = "Tunnel_phase2_encryption_algorithms must be non-empty and contain only AES128, AES256, AES128-GCM-16 or AES256-GCM-16."
+  }
 }
 
 variable "tunnel_phase2_integrity_algorithms" {
   type        = list(string)
-  description = "(Optional) Integrity algorithms for Phase 2. Valid values are SHA1, SHA2-256, SHA2-384, SHA2-512."
+  description = "(Optional) Integrity algorithms for Phase 2. Valid values are SHA1, SHA2-256, SHA2-384, SHA2-512. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["SHA2-256", "SHA2-384", "SHA2-512"]
+  validation {
+    condition     = try(length(var.tunnel_phase2_integrity_algorithms) > 0 && alltrue([for value in var.tunnel_phase2_integrity_algorithms : contains(["SHA1", "SHA2-256", "SHA2-384", "SHA2-512"], value)]), false)
+    error_message = "Tunnel_phase2_integrity_algorithms must be non-empty and contain only SHA1, SHA2-256, SHA2-384 or SHA2-512."
+  }
 }
 
 variable "tunnel_startup_action" {
@@ -202,7 +223,7 @@ variable "tunnel2_preshared_key" {
 
 variable "tunnel1_inside_cidr" {
   type        = string
-  description = "(Optional) The CIDR block of the inside IP addresses for the first VPN tunnel. Must be a /30 from the AWS-reserved link-local range for VPN tunnels (169 dot 254 dot 0 dot 0 slash 16)."
+  description = "(Optional) The CIDR block of the inside IP addresses for both VPN tunnels. Must be a /30 from the AWS-reserved link-local range for VPN tunnels (169 dot 254 dot 0 dot 0 slash 16)."
   default     = null
 }
 
@@ -214,7 +235,7 @@ variable "tunnel2_inside_cidr" {
 
 variable "tunnel1_inside_ipv6_cidr" {
   type        = string
-  description = "(Optional) The range of inside IPv6 addresses for the first VPN tunnel. Only applicable when tunnel_inside_ip_version is ipv6 and the VPN connection is also attached to an EC2 Transit Gateway (managed outside of this module). Must be a /126 from the local fd00::/8 range."
+  description = "(Optional) The range of inside IPv6 addresses for both VPN tunnels. Only applicable when tunnel_inside_ip_version is ipv6 and the VPN connection is also attached to an EC2 Transit Gateway (managed outside of this module). Must be a /126 from the local fd00::/8 range."
   default     = null
 }
 

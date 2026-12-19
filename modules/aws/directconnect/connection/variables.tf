@@ -8,7 +8,7 @@ variable "name" {
 }
 
 variable "bandwidth" {
-  description = "(Required) The bandwidth of the connection. Valid values for dedicated connections: 1Gbps, 10Gbps, 100Gbps, 400Gbps. Valid values for hosted connections: 50Mbps, 100Mbps, 200Mbps, 300Mbps, 400Mbps, 500Mbps, 1Gbps, 2Gbps, 5Gbps, 10Gbps, 25Gbps. Case sensitive."
+  description = "(Required) Dedicated connection bandwidth: 1Gbps, 10Gbps, 100Gbps, or 400Gbps. Requesting MACsec requires 10Gbps, 100Gbps, or 400Gbps and capable hardware/location. This resource does not manage hosted connections."
   type        = string
 }
 
@@ -18,11 +18,11 @@ variable "location" {
 }
 
 variable "encryption_mode" {
-  description = "(Optional) The connection MAC Security (MACsec) encryption mode. Only available on dedicated connections. Valid values: no_encrypt, should_encrypt, must_encrypt."
+  description = "(Optional) MACsec mode: no_encrypt disables encryption, should_encrypt permits cleartext fallback, must_encrypt fails closed. The provider applies mode on update, not initial create; stage keys and peer readiness first. Imported capable circuits need not set request_macsec. Null is not accepted."
   type        = string
   default     = "no_encrypt"
   validation {
-    condition     = contains(["no_encrypt", "should_encrypt", "must_encrypt"], var.encryption_mode)
+    condition     = var.encryption_mode == null ? false : contains(["no_encrypt", "should_encrypt", "must_encrypt"], var.encryption_mode)
     error_message = "encryption_mode must be one of: no_encrypt, should_encrypt, must_encrypt."
   }
 }
@@ -40,7 +40,7 @@ variable "region" {
 }
 
 variable "request_macsec" {
-  description = "(Optional) Whether to request MAC Security (MACsec) on the connection. Only supported on dedicated connections."
+  description = "(Optional) Request MACsec-capable dedicated hardware at creation. Changing this ForceNew flag can replace the circuit and is guarded by prevent_destroy; it does not enforce encryption. Defaults to false for provisioning compatibility."
   type        = bool
   default     = false
 }

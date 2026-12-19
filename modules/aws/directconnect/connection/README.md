@@ -53,41 +53,118 @@
 
 ## Usage
 
-### Import an Existing Dedicated Connection
+This module manages one dedicated `aws_dx_connection.this`. Private connectivity is not itself encryption. MACsec uses symmetric AES-256 link protection, **not ML-KEM negotiation or end-to-end encryption**. See the [post-quantum readiness inventory and operator canary procedure](../../../../docs/post-quantum-readiness.md).
 
-Dedicated DX connections are provisioned by AWS and cannot be created via Terraform. Import an existing connection and manage its tags and settings going forward. The module sets `prevent_destroy = true` to guard against accidental destruction.
+## Prerequisites
 
-```
+- AWS provider `>= 6.0.0`; Terraform language `>= 1.2.0` for resource preconditions (OpenTofu supported). Tests use a separate mock-capable OpenTofu runner.
+- An approved dedicated connection/carrier order, correct location code (not AWS Region), supported point of presence, cross-connect and MACsec-capable customer router. Verify actual regional/partition and location hardware availability; the module cannot discover it.
+- MACsec supports **10/100/400 Gbps** dedicated ports at selected locations. Enable SCI; 100/400 Gbps require XPN (`GCM-AES-XPN-256`); 10 Gbps also supports `GCM-AES-256`. Hosted connections do not support MACsec: arrange a capable dedicated circuit with the network owner, or separately review an encrypted overlay instead. No connection-type override exists here.
+- A separately approved key-generation/distribution/rotation process, peer configuration, redundant path, maintenance/cutover owner, cost approval and teardown owner. No key bytes or key-association resources are accepted by this module.
+
+### Before: preserve the existing provisioning defaults
+
+```hcl
 module "dx_connection" {
   source = "github.com/zachreborn/terraform-modules//modules/aws/directconnect/connection"
 
-  name      = "My Company_Colocation_abc123"
-  bandwidth = "5Gbps"
-  location  = "ECPO1"
+  name            = "approved-dedicated-circuit"
+  location        = "EqDC2"
+  bandwidth       = "10Gbps"
+  request_macsec  = false
+  encryption_mode = "no_encrypt"
 
   tags = {
-    terraform   = "true"
-    environment = "prod"
-    project     = "core_infrastructure"
+    Team        = "network"
+    Environment = "production"
   }
-}
-
-import {
-  to = module.dx_connection.aws_dx_connection.this
-  id = "dxcon-xxxxxxxx"
 }
 ```
 
-_For more examples, please refer to the [Documentation](https://github.com/zachreborn/terraform-modules)_
+Existing callers retain these defaults; this release does not silently upgrade a circuit. Pinning these explicit values defers the migration. For an already managed circuit, preserve its actual request-time flag: changing `request_macsec` is **ForceNew**, not an in-place capability upgrade. Bandwidth, location, name and provider changes can also require replacement; review the plan.
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+### Stage 1: separately approved parallel capable circuit
 
-<!-- NOTES -->
+```hcl
+module "dx_connection" {
+  source = "github.com/zachreborn/terraform-modules//modules/aws/directconnect/connection"
+
+  name            = "approved-dedicated-circuit"
+  location        = "EqDC2"
+  bandwidth       = "10Gbps"
+  request_macsec  = true
+  encryption_mode = "no_encrypt"
+
+  tags = {
+    Team        = "network"
+    Environment = "production"
+  }
+}
+```
+
+Use Stage 1 under a **new module address** for a parallel circuit if the existing circuit is not capable; do not overwrite the old module block or request automatic replacement. The provider can submit a connection order, but AWS/carrier physical provisioning and activation are separate steps. Wait for **Available** and verify `macsec_capable` before progressing.
+
+The provider's initial create sends the capability request but **does not apply `encryption_mode`**. Even setting `must_encrypt` in the first apply does not prove enforcement. Automatic one-apply fail-closed provisioning remains blocked under [follow-up #573](https://github.com/zachreborn/terraform-modules/issues/573). These examples intentionally separate provisioning from a later update.
+
+1. Through a **separately verified TLS 1.3 hybrid-protected management session**, generate/provision/associate the CKN/CAK using the approved secret-handling process. Confirm actual client/provider binary and management-session KEX rather than assuming installed Go/library versions prove it; the [provider transport limitation is tracked in #572](https://github.com/zachreborn/terraform-modules/issues/572). Never put key material into HCL, state fixtures, logs or screenshots.
+2. Configure the matching key and MACsec settings on the peer; confirm SCI and required XPN. Verify available/capable hardware, routing, redundancy and ownership before scheduling the update.
+3. Apply the following to the **same already provisioned capable circuit**, preserving its request-time flag. For a capable imported circuit whose request flag is false, keep `request_macsec = false`; encryption mode does not require this flag to become true.
+
+### After: update the provisioned, keyed and peer-ready circuit
+
+```hcl
+module "dx_connection" {
+  source = "github.com/zachreborn/terraform-modules//modules/aws/directconnect/connection"
+
+  name            = "approved-dedicated-circuit"
+  location        = "EqDC2"
+  bandwidth       = "10Gbps"
+  request_macsec  = true
+  encryption_mode = "must_encrypt"
+
+  tags = {
+    Team        = "network"
+    Environment = "production"
+  }
+}
+```
+
+This is an update, not an initial-create enforcement promise. `must_encrypt` fails closed: MACsec failure stops traffic. `should_encrypt` is only an explicit temporary compromise that permits **cleartext fallback**; `no_encrypt` disables protection.
+
+### Approval-gated verification and rollback
+
+No live resources, credentials or negotiation are used in offline tests. An operator must approve the region/location, circuit and peer versions, recurring port/carrier/cross-connect costs (MACsec itself has no extra AWS fee), maintenance window and cleanup owner. On a disposable or explicitly approved circuit, record redacted evidence of Available/capable hardware, the later mode update, **Encryption Up**, encrypted traffic/counters and a controlled peer failure proving fail-closed behavior. Verify routing and redundant-path behavior. Mode/capability/status outputs describe AWS-reported configuration/status only; none proves end-to-end confidentiality or ML-KEM.
+
+Rollback/cutover requires network-owner approval and may interrupt traffic. Prefer moving traffic to the separately approved redundant path before changing protection. Preserve circuit address and request flag; never automatically remove a lifecycle guard. If the owner explicitly approves cleartext fallback as a temporary availability exception, update the same block as follows:
+
+### Explicit temporary rollback: cleartext fallback permitted
+
+```hcl
+module "dx_connection" {
+  source = "github.com/zachreborn/terraform-modules//modules/aws/directconnect/connection"
+
+  name            = "approved-dedicated-circuit"
+  location        = "EqDC2"
+  bandwidth       = "10Gbps"
+  request_macsec  = true
+  encryption_mode = "should_encrypt"
+
+  tags = {
+    Team        = "network"
+    Environment = "production"
+  }
+}
+```
+
+To return an existing legacy caller to its original configuration, use the complete Before block, but retain that circuit's actual request-time flag; do not flip it to roll back encryption. Null in the older module leaves the service's Optional+Computed mode unmanaged and is **not** a command to restore a particular mode. Newer-module null is rejected. Confirm the actual mode and traffic after every rollback; do not promise outage-free rollback. Monitor drift: removing the last CKN can change `must_encrypt` to `should_encrypt`. Reconcile keys and restore fail-closed mode only after peer readiness is verified. Keep key material out of all evidence.
 
 ## Notes / Design Decisions
 
-- **`prevent_destroy = true` is hardcoded, not a variable.** Dedicated DX connections require physical provisioning by AWS/your carrier and cannot be recreated by Terraform, so this module unconditionally guards the resource against accidental destruction. There is intentionally no variable to toggle this off, because OpenTofu/Terraform's `prevent_destroy` argument must be a literal `true`/`false` — it cannot reference a module input variable. To decommission a circuit: cancel it with AWS/your carrier out-of-band first, then run `terraform state rm module.dx_connection.aws_dx_connection.this` (adjust the address for your module call) before removing the module block from your configuration.
-- **MAC Security (MACsec) is opt-in, not on by default.** `request_macsec` defaults to `false` and `encryption_mode` defaults to `"no_encrypt"`. MACsec requires MACsec-capable hardware at both ends and is only available on specific dedicated-connection port speeds (10 Gbps and 100 Gbps) at MACsec-capable locations. Defaulting it on could cause connection requests to fail at locations/ports that don't support it, so callers must explicitly opt in via `request_macsec = true` and an `encryption_mode` once the connection reaches the `Available` state.
+- `prevent_destroy = true` remains a literal lifecycle guard. Never remove or disable it automatically. Physical provisioning cannot be recreated immediately by a replacement apply.
+- Defaults remain `request_macsec = false`, `encryption_mode = "no_encrypt"` as an explicit **provisioning exception**, not a secure steady-state recommendation. Imported capable circuits can set `must_encrypt` without changing request-time intent.
+- `aws_dx_connection.this` and all existing metadata output shapes remain unchanged. The service-reported mode is not necessarily the nullable configured input; `should_encrypt` is not proof of encrypted packets.
+- [AWS MACsec requirements](https://docs.aws.amazon.com/directconnect/latest/UserGuide/MACsec.html) are authoritative for 10/100/400 Gbps support. The [staged setup guide](https://docs.aws.amazon.com/directconnect/latest/UserGuide/direct-connect-mac-sec-getting-started.html) explains keys, peers and last-key drift (its introductory speed summary is narrower).
+- Provider source at [minimum AWS 6.0.0](https://github.com/hashicorp/terraform-provider-aws/blob/v6.0.0/internal/service/directconnect/connection.go) and [current AWS 6.75.0](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/directconnect/connection.go), reviewed 2026-12-19, confirms ForceNew request semantics, Optional+Computed mode, create/update separation and skip-destroy behavior. [MACsec attributes shipped in 4.48.0](https://github.com/hashicorp/terraform-provider-aws/pull/26274), before the unchanged AWS 6.0.0 floor; no invented creation feature or key resource is added.
 
 <!-- terraform-docs output will be input automatically below-->
 <!-- terraform-docs markdown table --output-file README.md --output-mode inject .-->
@@ -96,7 +173,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 
 | Name | Version |
 | ---- | ------- |
-| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.0.0 |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.2.0 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.0.0 |
 
 ## Providers
@@ -119,13 +196,13 @@ No modules.
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
-| <a name="input_bandwidth"></a> [bandwidth](#input\_bandwidth) | (Required) The bandwidth of the connection. Valid values for dedicated connections: 1Gbps, 10Gbps, 100Gbps, 400Gbps. Valid values for hosted connections: 50Mbps, 100Mbps, 200Mbps, 300Mbps, 400Mbps, 500Mbps, 1Gbps, 2Gbps, 5Gbps, 10Gbps, 25Gbps. Case sensitive. | `string` | n/a | yes |
-| <a name="input_encryption_mode"></a> [encryption\_mode](#input\_encryption\_mode) | (Optional) The connection MAC Security (MACsec) encryption mode. Only available on dedicated connections. Valid values: no\_encrypt, should\_encrypt, must\_encrypt. | `string` | `"no_encrypt"` | no |
+| <a name="input_bandwidth"></a> [bandwidth](#input\_bandwidth) | (Required) Dedicated connection bandwidth: 1Gbps, 10Gbps, 100Gbps, or 400Gbps. Requesting MACsec requires 10Gbps, 100Gbps, or 400Gbps and capable hardware/location. This resource does not manage hosted connections. | `string` | n/a | yes |
+| <a name="input_encryption_mode"></a> [encryption\_mode](#input\_encryption\_mode) | (Optional) MACsec mode: no\_encrypt disables encryption, should\_encrypt permits cleartext fallback, must\_encrypt fails closed. The provider applies mode on update, not initial create; stage keys and peer readiness first. Imported capable circuits need not set request\_macsec. Null is not accepted. | `string` | `"no_encrypt"` | no |
 | <a name="input_location"></a> [location](#input\_location) | (Required) The AWS Direct Connect location where the connection is located. Use the locationCode value from describe-locations. | `string` | n/a | yes |
 | <a name="input_name"></a> [name](#input\_name) | (Required) The name of the Direct Connect connection. | `string` | n/a | yes |
 | <a name="input_provider_name"></a> [provider\_name](#input\_provider\_name) | (Optional) The name of the service provider (carrier) associated with the connection. | `string` | `null` | no |
 | <a name="input_region"></a> [region](#input\_region) | (Optional) Region where this Direct Connect connection is managed. Defaults to the Region set in the provider configuration. | `string` | `null` | no |
-| <a name="input_request_macsec"></a> [request\_macsec](#input\_request\_macsec) | (Optional) Whether to request MAC Security (MACsec) on the connection. Only supported on dedicated connections. | `bool` | `false` | no |
+| <a name="input_request_macsec"></a> [request\_macsec](#input\_request\_macsec) | (Optional) Request MACsec-capable dedicated hardware at creation. Changing this ForceNew flag can replace the circuit and is guarded by prevent\_destroy; it does not enforce encryption. Defaults to false for provisioning compatibility. | `bool` | `false` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | (Optional) Map of tags to assign to the connection. A Name tag is automatically added from var.name. | `map(string)` | `{}` | no |
 
 ## Outputs
@@ -134,6 +211,7 @@ No modules.
 | ---- | ----------- |
 | <a name="output_arn"></a> [arn](#output\_arn) | The ARN of the Direct Connect connection. |
 | <a name="output_aws_device"></a> [aws\_device](#output\_aws\_device) | The Direct Connect endpoint on which the physical connection terminates. |
+| <a name="output_encryption_mode"></a> [encryption\_mode](#output\_encryption\_mode) | The service-reported MACsec encryption mode; not proof of encrypted traffic, end-to-end confidentiality, or ML-KEM negotiation. |
 | <a name="output_has_logical_redundancy"></a> [has\_logical\_redundancy](#output\_has\_logical\_redundancy) | Indicates whether the connection supports a secondary BGP peer in the same address family. |
 | <a name="output_id"></a> [id](#output\_id) | The ID of the Direct Connect connection. |
 | <a name="output_jumbo_frame_capable"></a> [jumbo\_frame\_capable](#output\_jumbo\_frame\_capable) | Whether jumbo frames are enabled for this connection. |

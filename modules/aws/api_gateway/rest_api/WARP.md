@@ -41,6 +41,9 @@ The module uses a **deployment hash** to automatically trigger redeployments whe
 
 ```hcl
 deployment_components = {
+  rest_api_security_policy = local.effective_rest_api_security_policy
+  endpoint_access_mode     = local.effective_endpoint_access_mode
+  body                     = local.effective_body
   resources              = var.resources
   methods                = var.methods
   integrations           = var.integrations
@@ -295,10 +298,10 @@ module "certificate" {
 
 # Create S3 bucket for truststore separately
 module "truststore_bucket" {
-  source = "github.com/zachreborn/terraform-modules//modules/aws/s3"
+  source = "github.com/zachreborn/terraform-modules//modules/aws/s3/bucket"
   
-  bucket = "my-api-truststore"
-  versioning_enabled = true
+  bucket_prefix     = "my-api-truststore-"
+  versioning_status = "Enabled"
 }
 
 # Upload truststore.pem to S3 (outside Terraform or via aws_s3_object)
@@ -314,8 +317,8 @@ module "api" {
   certificate_arn = module.certificate.arn
   enable_mtls     = true
 
-  # truststore_uri resolves to s3://my-api-truststore/truststore/truststore.pem
-  bucket_name = "my-api-truststore"
+  # truststore_uri uses the existing bucket output and object key.
+  bucket_name = module.truststore_bucket.s3_bucket_id
   mtls_config = {
     truststore_key     = "truststore/truststore.pem" # Optional. Defaults to "truststore.pem"
     truststore_version = "version_id_from_s3"         # Optional
@@ -367,7 +370,17 @@ module "api" {
 ## Provider Requirements
 
 - **Terraform / OpenTofu**: >= 1.3.0 (`optional()` object attributes)
-- **AWS Provider**: >= 6.0.0
+- **AWS Provider**: >= 6.53.0 (REST API security policy and access mode)
+
+### Independent security policies
+
+The API and domain independently select REGIONAL/PRIVATE hybrid defaults or the
+EDGE policy family without changing endpoint placement. Null API endpoint
+configuration still means EDGE. mTLS domains retain legacy TLS_1_2 and omit
+access mode; enhanced policies must never disable mTLS. Typed policy/mode inputs
+own OpenAPI extensions. See [README migration and regional/live release gates](README.md#prerequisites-and-post-quantum-boundaries)
+and the [central inventory](../../../../docs/post-quantum-readiness.md). Offline
+tests and provider-source rollback verification are not live negotiation proof.
 
 ## Testing
 
