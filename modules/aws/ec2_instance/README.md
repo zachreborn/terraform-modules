@@ -130,6 +130,14 @@ module "app_server_d_drive" {
 }
 ```
 
+### Root Volume Tags and Tag-Based Backups
+
+AWS Backup backs up an EC2 instance as an AMI, which includes snapshots of every volume attached to it, the root volume among them. A tag-based backup selection that matches `backup-tier` also selects EBS volumes carrying that tag on their own. If the root volume inherits `backup-tier` from the instance's `tags`, it is backed up twice each cycle: once inside the instance's AMI and once as a standalone EBS backup.
+
+`root_volume_excluded_tag_keys` (default `["backup-tier"]`) lists keys in `tags` that are not copied to `root_block_device.tags`. Every other key, and `Name`, is still copied. The instance keeps the tag and is backed up with its root volume inside the AMI, and the root volume is not selected again on its own. Standalone EBS volumes can still opt in to tag-based backups by carrying the tag themselves.
+
+Volumes created outside this module, such as with the `ebs_volume` module, are not affected. If a volume like that is attached to an instance tagged `backup-tier`, leave the tag off the volume so it is backed up only as part of the instance's AMI. Set `root_volume_excluded_tag_keys = []` to copy every key in `tags` to the root volume.
+
 _For more examples, please refer to the [Documentation](https://github.com/zachreborn/terraform-modules)_
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
@@ -188,6 +196,7 @@ No modules.
 | <a name="input_placement_group"></a> [placement\_group](#input\_placement\_group) | The Placement Group to start the instance in | `string` | `""` | no |
 | <a name="input_private_ip"></a> [private\_ip](#input\_private\_ip) | Private IP address to associate with the instance in a VPC | `string` | `null` | no |
 | <a name="input_root_delete_on_termination"></a> [root\_delete\_on\_termination](#input\_root\_delete\_on\_termination) | (Optional) Whether the volume should be destroyed on instance termination (Default: true) | `bool` | `true` | no |
+| <a name="input_root_volume_excluded_tag_keys"></a> [root\_volume\_excluded\_tag\_keys](#input\_root\_volume\_excluded\_tag\_keys) | (Optional) Keys in tags that are not copied to the root volume. Defaults to backup-tier, so a tiered backup policy backs up the instance (which includes its root volume) without also backing up the root volume on its own. | `list(string)` | <pre>[<br/>  "backup-tier"<br/>]</pre> | no |
 | <a name="input_root_volume_size"></a> [root\_volume\_size](#input\_root\_volume\_size) | (Optional) The size of the volume in gigabytes. | `string` | `"100"` | no |
 | <a name="input_root_volume_type"></a> [root\_volume\_type](#input\_root\_volume\_type) | (Optional) Type of volume. Valid values include standard, gp2, gp3, io1, io2, sc1, or st1. Defaults to gp3. | `string` | `"gp3"` | no |
 | <a name="input_source_dest_check"></a> [source\_dest\_check](#input\_source\_dest\_check) | Controls if traffic is routed to the instance when the destination address does not match the instance. Used for NAT or VPNs. | `bool` | `true` | no |
