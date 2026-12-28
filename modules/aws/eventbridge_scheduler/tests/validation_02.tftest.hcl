@@ -142,6 +142,7 @@ run "rejects_target_role_arn_that_is_not_an_arn" {
     name                = "example-schedule"
     schedule_expression = "rate(1 day)"
     target_arn          = "arn:aws:lambda:us-east-1:123456789012:function:example"
+    create_target_role  = false
     target_role_arn     = "not-an-arn"
   }
 
