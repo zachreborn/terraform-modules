@@ -174,6 +174,41 @@ module "organizations" {
 }
 ```
 
+### Optional network access guardrail
+
+This wrapper loads the organization child and therefore requires
+OpenTofu/Terraform **1.9 or newer**, even when network enforcement is disabled
+or `organization` is unset. The provider minimum remains AWS **6.0.0**.
+
+All ten network-policy fields are accepted in the `organization` object and
+forwarded to the child without wrapper-owned defaults. To create a policy for
+review without attaching it, add the following to the **existing** organization
+configuration rather than creating a second organization:
+
+```hcl
+module "organizations" {
+  source = "github.com/zachreborn/terraform-modules//modules/aws/organizations"
+
+  organization = {
+    enabled_policy_types     = ["SERVICE_CONTROL_POLICY"]
+    enable_network_access_scp = true
+    attach_network_access_scp = false
+    network_access_scp_allowed_public_cidrs = [
+      "203.0.113.0/24", # Documentation-only range; replace before deployment.
+    ]
+  }
+}
+```
+
+Inspect `module.organizations.organization.network_access_scp_content` before
+opting into pilot attachment. This is a network perimeter, **not country-based
+authentication enforcement**. Read the child's
+[network policy guidance](organization/README.md#network-access-service-control-policy)
+for sign-in controls, endpoints, exact-role exceptions, and safe rollout.
+Switching null versus explicit root target forms requires the documented
+state-address migration; wrapper attachment addresses start with
+`module.organizations.module.organization["this"]`.
+
 ### Full Example (All Options)
 
 A "kitchen sink" reference showing every field available across `organization`, `organizational_units`,
@@ -226,6 +261,18 @@ organization:
     - arn:aws:iam::*:role/OrganizationAccountAccessRole
   region_scp_exempted_actions:
     - pricingplanmanager:*
+  # Network guardrail: create for review; attachment stays disabled.
+  enable_network_access_scp: true
+  attach_network_access_scp: false
+  network_access_scp_allowed_public_cidrs:
+    - "203.0.113.0/24" # Documentation-only; replace before deployment.
+  network_access_scp_allowed_vpce_ids: []
+  network_access_scp_exempted_role_arns: []
+  network_access_scp_target_ids: null
+  network_access_scp_name: DenyAccessOutsideApprovedNetworks
+  network_access_scp_description: Denies covered requests outside approved networks.
+  network_access_scp_skip_destroy: false
+  network_access_scp_attachment_skip_destroy: false
   enable_organization_backup: true
   tags:
     terraform: "true"
@@ -393,6 +440,10 @@ tofu -chdir=modules/aws/organizations test
 
 CI runs the same commands automatically for every module directory that has a `tests/` directory (see
 `.github/workflows/test.yml`), so new test files are picked up with no additional wiring.
+The organization child's matrix job also initializes this parent and runs
+`organization/tests/test_network_access.py`, which verifies actual resource-level
+forwarding for all ten network-policy settings. For local supplementary runs,
+initialize both this module and `organization/`, then run that Python file.
 
 ### Tag Character Restrictions
 
@@ -413,7 +464,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 
 | Name | Version |
 | ---- | ------- |
-| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.3.0 |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.0.0 |
 
 ## Providers
@@ -439,7 +490,7 @@ No resources.
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_accounts"></a> [accounts](#input\_accounts) | (Optional) Map of AWS Organization member accounts to create, identical shape to<br/>modules/aws/organizations/account's accounts variable. organizational\_unit\_ids is wired<br/>automatically from the organizational\_units created by this same module call, so there is no<br/>separate organizational\_unit\_ids input here.<br/>Note: iam\_user\_access\_to\_billing has no default here either, for the same reason it has none in the<br/>account submodule -- see that module's variable description for details.<br/>Tag keys and values (both each entry's tags map and the module-level tags variable below) must<br/>consist only of letters, numbers, spaces, and the characters + - = . \_ : / @ (AWS Organizations'<br/>allowed tag character set). Tag keys must be non-empty; tag values may be empty. | <pre>map(object({<br/>    name                       = optional(string)<br/>    email                      = string<br/>    parent_id                  = optional(string)<br/>    parent_key                 = optional(string)<br/>    iam_user_access_to_billing = optional(string)<br/>    role_name                  = optional(string, "OrganizationAccountAccessRole")<br/>    close_on_deletion          = optional(bool, false)<br/>    tags                       = optional(map(string), {})<br/>  }))</pre> | `{}` | no |
 | <a name="input_delegated_admins"></a> [delegated\_admins](#input\_delegated\_admins) | (Optional) Map of delegated administrator configurations to create, identical shape to<br/>modules/aws/organizations/delegated\_admin's delegated\_admins variable. account\_ids is wired<br/>automatically from the accounts created by this same module call's `accounts` input, so entries may<br/>set account\_key to reference an account from var.accounts directly, in addition to a literal<br/>account\_id for existing/external accounts.<br/><br/>Validation of each entry (exactly one of account\_id/account\_key, a non-empty services list, and that<br/>account\_key resolves to a real entry) happens inside the delegated\_admin submodule itself -- see that<br/>module's variable description and README for the full interface and examples. | <pre>map(object({<br/>    account_id  = optional(string)<br/>    account_key = optional(string)<br/>    services    = list(string)<br/>  }))</pre> | `{}` | no |
-| <a name="input_organization"></a> [organization](#input\_organization) | (Optional) Configuration for the AWS Organization itself, passed through to the organization<br/>submodule (modules/aws/organizations/organization). Leave unset (the default, null) if the<br/>Organization already exists and is managed elsewhere -- this module then manages no<br/>aws\_organizations\_organization resource, and every organizational\_units entry must set an explicit<br/>parent\_id or parent\_key (the automatic root-ID default described on organizational\_units below<br/>requires organization to be set).<br/>Fields mirror modules/aws/organizations/organization's variables exactly; every field here is<br/>optional with no default of its own, so an unset field passes through as null and the organization<br/>submodule's own default takes over -- defaults stay single-sourced there. | <pre>object({<br/>    allowed_regions                               = optional(list(string))<br/>    attach_identity_center_scp                    = optional(bool)<br/>    attach_leave_organization_scp                 = optional(bool)<br/>    attach_region_scp                             = optional(bool)<br/>    attach_root_access_key_scp                    = optional(bool)<br/>    attach_root_actions_scp                       = optional(bool)<br/>    attach_security_services_scp                  = optional(bool)<br/>    aws_service_access_principals                 = optional(list(string))<br/>    enable_identity_center_scp                    = optional(bool)<br/>    enable_leave_organization_scp                 = optional(bool)<br/>    enable_organization_backup                    = optional(bool)<br/>    enable_region_scp                             = optional(bool)<br/>    enable_root_access_key_scp                    = optional(bool)<br/>    enable_root_actions_scp                       = optional(bool)<br/>    enable_security_services_scp                  = optional(bool)<br/>    enabled_features                              = optional(list(string))<br/>    enabled_policy_types                          = optional(list(string))<br/>    feature_set                                   = optional(string)<br/>    identity_center_scp_description               = optional(string)<br/>    identity_center_scp_name                      = optional(string)<br/>    identity_center_scp_target_ids                = optional(list(string))<br/>    leave_organization_scp_description            = optional(string)<br/>    leave_organization_scp_name                   = optional(string)<br/>    leave_organization_scp_target_ids             = optional(list(string))<br/>    region_scp_description                        = optional(string)<br/>    region_scp_exempted_actions                   = optional(list(string))<br/>    region_scp_exempted_principal_arns            = optional(list(string))<br/>    region_scp_name                               = optional(string)<br/>    region_scp_target_ids                         = optional(list(string))<br/>    root_access_key_scp_description               = optional(string)<br/>    root_access_key_scp_name                      = optional(string)<br/>    root_access_key_scp_target_ids                = optional(list(string))<br/>    root_actions_scp_description                  = optional(string)<br/>    root_actions_scp_exempted_actions             = optional(list(string))<br/>    root_actions_scp_name                         = optional(string)<br/>    root_actions_scp_target_ids                   = optional(list(string))<br/>    security_services_scp_description             = optional(string)<br/>    security_services_scp_exempted_principal_arns = optional(list(string))<br/>    security_services_scp_name                    = optional(string)<br/>    security_services_scp_target_ids              = optional(list(string))<br/>    tags                                          = optional(map(string))<br/>  })</pre> | `null` | no |
+| <a name="input_organization"></a> [organization](#input\_organization) | (Optional) Configuration for the AWS Organization itself, passed through to the organization<br/>submodule (modules/aws/organizations/organization). Leave unset (the default, null) if the<br/>Organization already exists and is managed elsewhere -- this module then manages no<br/>aws\_organizations\_organization resource, and every organizational\_units entry must set an explicit<br/>parent\_id or parent\_key (the automatic root-ID default described on organizational\_units below<br/>requires organization to be set).<br/>Fields mirror modules/aws/organizations/organization's variables exactly; every field here is<br/>optional with no default of its own, so an unset field passes through as null and the organization<br/>submodule's own default takes over -- defaults stay single-sourced there. | <pre>object({<br/>    allowed_regions                               = optional(list(string))<br/>    attach_identity_center_scp                    = optional(bool)<br/>    attach_leave_organization_scp                 = optional(bool)<br/>    attach_network_access_scp                     = optional(bool)<br/>    attach_region_scp                             = optional(bool)<br/>    attach_root_access_key_scp                    = optional(bool)<br/>    attach_root_actions_scp                       = optional(bool)<br/>    attach_security_services_scp                  = optional(bool)<br/>    aws_service_access_principals                 = optional(list(string))<br/>    enable_identity_center_scp                    = optional(bool)<br/>    enable_leave_organization_scp                 = optional(bool)<br/>    enable_network_access_scp                     = optional(bool)<br/>    enable_organization_backup                    = optional(bool)<br/>    enable_region_scp                             = optional(bool)<br/>    enable_root_access_key_scp                    = optional(bool)<br/>    enable_root_actions_scp                       = optional(bool)<br/>    enable_security_services_scp                  = optional(bool)<br/>    enabled_features                              = optional(list(string))<br/>    enabled_policy_types                          = optional(list(string))<br/>    feature_set                                   = optional(string)<br/>    identity_center_scp_description               = optional(string)<br/>    identity_center_scp_name                      = optional(string)<br/>    identity_center_scp_target_ids                = optional(list(string))<br/>    leave_organization_scp_description            = optional(string)<br/>    leave_organization_scp_name                   = optional(string)<br/>    leave_organization_scp_target_ids             = optional(list(string))<br/>    network_access_scp_allowed_public_cidrs       = optional(list(string))<br/>    network_access_scp_allowed_vpce_ids           = optional(list(string))<br/>    network_access_scp_attachment_skip_destroy    = optional(bool)<br/>    network_access_scp_description                = optional(string)<br/>    network_access_scp_exempted_role_arns         = optional(list(string))<br/>    network_access_scp_name                       = optional(string)<br/>    network_access_scp_skip_destroy               = optional(bool)<br/>    network_access_scp_target_ids                 = optional(list(string))<br/>    region_scp_description                        = optional(string)<br/>    region_scp_exempted_actions                   = optional(list(string))<br/>    region_scp_exempted_principal_arns            = optional(list(string))<br/>    region_scp_name                               = optional(string)<br/>    region_scp_target_ids                         = optional(list(string))<br/>    root_access_key_scp_description               = optional(string)<br/>    root_access_key_scp_name                      = optional(string)<br/>    root_access_key_scp_target_ids                = optional(list(string))<br/>    root_actions_scp_description                  = optional(string)<br/>    root_actions_scp_exempted_actions             = optional(list(string))<br/>    root_actions_scp_name                         = optional(string)<br/>    root_actions_scp_target_ids                   = optional(list(string))<br/>    security_services_scp_description             = optional(string)<br/>    security_services_scp_exempted_principal_arns = optional(list(string))<br/>    security_services_scp_name                    = optional(string)<br/>    security_services_scp_target_ids              = optional(list(string))<br/>    tags                                          = optional(map(string))<br/>  })</pre> | `null` | no |
 | <a name="input_organizational_units"></a> [organizational\_units](#input\_organizational\_units) | (Optional) Map of Organizational Units to create, identical shape to<br/>modules/aws/organizations/ou's organizational\_units variable (including support for bare/null<br/>entries and parent\_key nesting up to 4 levels). Any entry that sets neither parent\_id nor parent\_key<br/>is automatically attached to the managed Organization's root -- this requires var.organization to be<br/>set; otherwise such an entry fails validation in the ou submodule. | <pre>map(object({<br/>    name       = optional(string)<br/>    parent_id  = optional(string)<br/>    parent_key = optional(string)<br/>    tags       = optional(map(string), {})<br/>  }))</pre> | `{}` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | (Optional) A mapping of tags applied to every Organizational Unit and Account created by this module, merged with each entry's optional per-resource tags. Fans out to both the account and ou submodules, and AWS applies the same tag character rules to OU tags. Tag keys and values must consist only of letters, numbers, spaces, and the characters + - = . \_ : / @ (AWS Organizations' allowed tag character set). Tag keys must be non-empty; tag values may be empty. | `map(string)` | <pre>{<br/>  "terraform": "true"<br/>}</pre> | no |
 

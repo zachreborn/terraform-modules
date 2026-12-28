@@ -1,19 +1,57 @@
 """Offline plan-wiring and condition checks; not a replacement for AWS tests.
 
-After backend-disabled module initialization, run this file with Python 3.
-OpenTofu executes only the plan-only, mocked network_access.tftest.hcl suite.
+Initialize this module and its parent with backend disabled, then run Python 3.
+OpenTofu executes only their plan-only, mocked network_access.tftest.hcl suites.
 Verbose plans stay in memory; no credentials, backend, or AWS calls are needed.
 """
 
 import ipaddress
 import json
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 MODULE = Path(__file__).resolve().parents[1]
 POLICY_MODULE = 'module.network_access_scp["network_access_scp"]'
 POLICY_ADDRESS = f"{POLICY_MODULE}.aws_organizations_policy.this"
+WRAPPER_POLICY_ADDRESS = f'module.organization["this"].{POLICY_ADDRESS}'
+ATTACHMENT_ADDRESS = "aws_organizations_policy_attachment.network_access_scp"
+
+
+def mocked_plans(module):
+    """Collect verbose plans from one module's native plan-only test suite."""
+    result = subprocess.run(
+        [
+            "tofu",
+            f"-chdir={module}",
+            "test",
+            "-json",
+            "-verbose",
+            "-filter=tests/network_access.tftest.hcl",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    if result.returncode:
+        # Do not dump verbose plans or arbitrary diagnostics to output.
+        raise RuntimeError("Mocked native tests failed; run them directly.")
+    plans = {}
+    for line in result.stdout.splitlines():
+        event = json.loads(line)
+        if event.get("type") == "test_plan":
+            plans[event["@testrun"]] = event["test_plan"]
+    return plans
+
+
+def planned_resources(plan):
+    """Index actual planned resource attributes by their complete addresses."""
+    resources = {}
+    for change in plan["resource_changes"]:
+        resources[change["address"]] = change["change"]["after"]
+    return resources
 
 
 def denied_by_network_statement(policy, context):
@@ -60,36 +98,11 @@ class NetworkAccessTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         """Collect verbose plans from the native plan-only test suite."""
-        result = subprocess.run(
-            [
-                "tofu",
-                f"-chdir={MODULE}",
-                "test",
-                "-json",
-                "-verbose",
-                "-filter=tests/network_access.tftest.hcl",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=120,
-        )
-        if result.returncode:
-            # Do not dump verbose plans or arbitrary diagnostics to output.
-            raise RuntimeError("Mocked native tests failed; run them directly.")
-        events = [json.loads(line) for line in result.stdout.splitlines()]
-        cls.plans = {}
-        for event in events:
-            if event.get("type") == "test_plan":
-                cls.plans[event["@testrun"]] = event["test_plan"]
+        cls.plans = mocked_plans(MODULE)
 
     def resource(self, run, address=POLICY_ADDRESS):
         """Return the planned attributes of an expected child resource."""
-        changes = self.plans[run]["resource_changes"]
-        for change in changes:
-            if change["address"] == address:
-                return change["change"]["after"]
-        raise LookupError(f"Missing expected mocked resource: {address}")
+        return planned_resources(self.plans[run])[address]
 
     def policy(self, run):
         """Decode the policy content passed to the actual child resource."""
@@ -226,6 +239,108 @@ class NetworkAccessTests(unittest.TestCase):
             with self.subTest(region=region):
                 context = {"aws:RequestedRegion": region}
                 self.assertTrue(denied_by_network_statement(policy, context))
+
+    def test_root_target_state_moves_preserve_attachment(self):
+        """Exercise both documented address moves against temporary mock state."""
+        attrs = self.resource(
+            "root_attachment_requires_explicit_opt_in",
+            f'{ATTACHMENT_ADDRESS}["root"]',
+        )
+        for source_key, target_key in (
+            ("root", "r-abcd1234"),
+            ("r-abcd1234", "root"),
+        ):
+            with (
+                self.subTest(source=source_key),
+                tempfile.TemporaryDirectory(prefix="network-state-move-") as tmp,
+            ):
+                before = Path(tmp) / "before.tfstate"
+                after = Path(tmp) / "after.tfstate"
+                state = {
+                    "version": 4,
+                    "serial": 1,
+                    "lineage": "4590bc7a-ae77-4d13-a40b-2fa1a4fd6cf5",
+                    "outputs": {},
+                    "resources": [
+                        {
+                            "mode": "managed",
+                            "type": "aws_organizations_policy_attachment",
+                            "name": "network_access_scp",
+                            "provider": 'provider["registry.opentofu.org/hashicorp/aws"]',
+                            "instances": [
+                                {
+                                    "index_key": source_key,
+                                    "schema_version": 0,
+                                    "attributes": attrs,
+                                }
+                            ],
+                        }
+                    ],
+                }
+                before.write_text(json.dumps(state), encoding="utf-8")
+                result = subprocess.run(
+                    [
+                        "tofu",
+                        f"-chdir={MODULE}",
+                        "state",
+                        "mv",
+                        f"-state={before}",
+                        f"-state-out={after}",
+                        f'{ATTACHMENT_ADDRESS}["{source_key}"]',
+                        f'{ATTACHMENT_ADDRESS}["{target_key}"]',
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=30,
+                )
+                self.assertEqual(result.returncode, 0)
+                moved = json.loads(after.read_text(encoding="utf-8"))
+                instance = moved["resources"][0]["instances"][0]
+                self.assertEqual(instance["index_key"], target_key)
+                self.assertEqual(instance["attributes"], attrs)
+
+
+class OrganizationWrapperTests(unittest.TestCase):
+    """Inspect actual child resources reached through the composed wrapper."""
+
+    @classmethod
+    def setUpClass(cls):
+        """Collect the parent module's native network-policy plans."""
+        cls.plans = mocked_plans(MODULE.parent)
+
+    def test_all_network_fields_reach_actual_resources(self):
+        """Verify all ten settings affect the composed policy and attachment."""
+        plan = self.plans["wrapper_network_all_fields_are_forwarded"]
+        resources = planned_resources(plan)
+        policy = resources[WRAPPER_POLICY_ADDRESS]
+        expected = {
+            "name": "WrapperNetworkPerimeter",
+            "description": "Wrapper-specific network policy.",
+            "type": "SERVICE_CONTROL_POLICY",
+            "skip_destroy": True,
+            "tags": {"Name": "WrapperNetworkPerimeter", "Team": "Security"},
+        }
+        for key, value in expected.items():
+            with self.subTest(attribute=key):
+                self.assertEqual(policy[key], value)
+        output = plan["output_changes"]["organization"]["after"]
+        self.assertEqual(policy["content"], output["network_access_scp_content"])
+        attachments = []
+        for address, attrs in resources.items():
+            if f".{ATTACHMENT_ADDRESS}[" in address:
+                attachments.append(attrs)
+        self.assertEqual(len(attachments), 1)
+        self.assertEqual(attachments[0]["target_id"], "222222222222")
+        self.assertEqual(attachments[0]["policy_id"], output["network_access_scp_id"])
+        self.assertTrue(attachments[0]["skip_destroy"])
+
+    def test_wrapper_defaults_do_not_create_a_network_policy(self):
+        """Keep omitted wrapper settings from enabling policy enforcement."""
+        plan = self.plans["wrapper_network_defaults_remain_disabled"]
+        resources = planned_resources(plan)
+        self.assertNotIn(WRAPPER_POLICY_ADDRESS, resources)
+        self.assertFalse(any(f".{ATTACHMENT_ADDRESS}[" in addr for addr in resources))
 
 
 if __name__ == "__main__":

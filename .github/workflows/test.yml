@@ -254,6 +254,17 @@ jobs:
           python3 .github/scripts/run_opentofu_tests.py --module "${MODULE}"
           echo "::endgroup::"
 
+      - name: Test organization policy resource wiring
+        if: ${{ matrix.module == 'modules/aws/organizations/organization' }}
+        env:
+          TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE: "true"
+        run: |
+          export TF_PLUGIN_CACHE_DIR="${HOME}/.terraform.d/plugin-cache"
+          telemetry="${GITHUB_WORKSPACE}/.github/scripts/resource_telemetry.py"
+          # The suite also inspects the composed parent's actual child resources.
+          python3 "${telemetry}" --phase init -- tofu -chdir=modules/aws/organizations init -backend=false -no-color
+          python3 "${telemetry}" --phase test -- python3 -B modules/aws/organizations/organization/tests/test_network_access.py
+
   test_opentofu:
     name: Test OpenTofu
     # Aggregates every upstream job into a single check named "Test OpenTofu" so

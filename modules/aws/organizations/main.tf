@@ -1,8 +1,7 @@
 terraform {
-  # >= 1.3.0: expression-valued error_message in the tags validation blocks (variables.tf) requires
-  # >= 1.2.0, and the object-attribute defaults already used in variables.tf (optional(<type>, <default>))
-  # require >= 1.3.0. The aws provider constraint is unchanged -- no provider feature is involved.
-  required_version = ">= 1.3.0"
+  # The loaded organization child uses cross-variable validation, which requires
+  # OpenTofu/Terraform 1.9 even when optional network enforcement is disabled.
+  required_version = ">= 1.9.0"
   required_providers {
     aws = {
       source  = "hashicorp/aws"
@@ -54,6 +53,7 @@ module "organization" {
   allowed_regions                               = each.value.allowed_regions
   attach_identity_center_scp                    = each.value.attach_identity_center_scp
   attach_leave_organization_scp                 = each.value.attach_leave_organization_scp
+  attach_network_access_scp                     = each.value.attach_network_access_scp
   attach_region_scp                             = each.value.attach_region_scp
   attach_root_access_key_scp                    = each.value.attach_root_access_key_scp
   attach_root_actions_scp                       = each.value.attach_root_actions_scp
@@ -61,6 +61,7 @@ module "organization" {
   aws_service_access_principals                 = each.value.aws_service_access_principals
   enable_identity_center_scp                    = each.value.enable_identity_center_scp
   enable_leave_organization_scp                 = each.value.enable_leave_organization_scp
+  enable_network_access_scp                     = each.value.enable_network_access_scp
   enable_organization_backup                    = each.value.enable_organization_backup
   enable_region_scp                             = each.value.enable_region_scp
   enable_root_access_key_scp                    = each.value.enable_root_access_key_scp
@@ -75,6 +76,14 @@ module "organization" {
   leave_organization_scp_description            = each.value.leave_organization_scp_description
   leave_organization_scp_name                   = each.value.leave_organization_scp_name
   leave_organization_scp_target_ids             = each.value.leave_organization_scp_target_ids
+  network_access_scp_allowed_public_cidrs       = each.value.network_access_scp_allowed_public_cidrs
+  network_access_scp_allowed_vpce_ids           = each.value.network_access_scp_allowed_vpce_ids
+  network_access_scp_attachment_skip_destroy    = each.value.network_access_scp_attachment_skip_destroy
+  network_access_scp_description                = each.value.network_access_scp_description
+  network_access_scp_exempted_role_arns         = each.value.network_access_scp_exempted_role_arns
+  network_access_scp_name                       = each.value.network_access_scp_name
+  network_access_scp_skip_destroy               = each.value.network_access_scp_skip_destroy
+  network_access_scp_target_ids                 = each.value.network_access_scp_target_ids
   region_scp_description                        = each.value.region_scp_description
   region_scp_exempted_actions                   = each.value.region_scp_exempted_actions
   region_scp_exempted_principal_arns            = each.value.region_scp_exempted_principal_arns

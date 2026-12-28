@@ -11,7 +11,7 @@ run "enable_requires_a_network" {
   variables {
     enable_network_access_scp = true
   }
-  expect_failures = [var.enable_network_access_scp]
+  expect_failures = [terraform_data.network_access_scp_validation]
 }
 
 run "attachment_requires_creation_even_with_empty_targets" {

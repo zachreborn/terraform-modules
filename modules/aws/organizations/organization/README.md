@@ -293,6 +293,47 @@ Outputs include the policy identifier, Amazon Resource Name (ARN), compact
 document, and sorted managed attachment targets. Disabled policy outputs are
 `null`, and disabled attachment targets are empty.
 
+#### Switching root target forms without detaching the policy
+
+The default root attachment uses the stable instance key `["root"]`, which can
+be planned before a newly created organization has a known root identifier.
+Explicit targets use their identifiers as keys. Consequently, changing between
+`null` and `["r-abcd1234"]` changes the state address even when both select the
+same root. **Do not apply that configuration change without migrating state**:
+otherwise it can detach/reattach the policy or attempt a duplicate attachment.
+
+Coordinate with other operators, use the approved backend state-version backup
+procedure, and confirm the current address with `tofu state list`. In the
+consuming configuration, update only the target form, then move the existing
+attachment before planning/applying. For the `module "organization"` example
+above, the forward move is:
+
+```fish
+tofu state mv \
+  'module.organization.aws_organizations_policy_attachment.network_access_scp["root"]' \
+  'module.organization.aws_organizations_policy_attachment.network_access_scp["r-abcd1234"]'
+```
+
+The reverse move, when changing an explicit root back to `null`, is:
+
+```fish
+tofu state mv \
+  'module.organization.aws_organizations_policy_attachment.network_access_scp["r-abcd1234"]' \
+  'module.organization.aws_organizations_policy_attachment.network_access_scp["root"]'
+```
+
+Replace the example root with the actual root ID and adjust the **same module
+prefix on both addresses**. For the composed `module "organizations"` wrapper,
+that prefix is `module.organizations.module.organization["this"]`. A module
+used as the root configuration has no module prefix. The destination must not
+already exist in state.
+
+These operations rename state addresses; they do not call AWS to detach or
+reattach the policy. Review `tofu plan` afterward: the existing root attachment
+must have **no create, destroy, or replacement action**. Stop and investigate
+any attachment churn rather than applying it. Changes that genuinely add or
+remove other targets still require their normal enforcement review.
+
 #### Enforcement and exceptions
 
 The statement uses `Action = "*"` and `Resource = "*"` with no blanket
@@ -322,8 +363,11 @@ service-to-service flows before enforcing broadly. Do not add blanket role
 exceptions to mask a failed integration test.
 
 `network_access_scp_exempted_role_arns` accepts exact IAM role ARNs, including
-paths, with **no exceptions by default**. Root, users, role-session ARNs, and
-wildcards are rejected. Every added role weakens the perimeter: separately
+printable ASCII paths up to 512 characters and role names up to 64 characters,
+with **no exceptions by default**. For example,
+`arn:aws:iam::123456789012:role/team!security/Recovery` is valid. Root, users,
+role-session ARNs, wildcards, and policy-variable expressions are rejected.
+Every added role weakens the perimeter: separately
 control its trust, `sts:AssumeRole`, `iam:PassRole`, and modification permissions,
 and alert on its use. Prefer redundant approved networks and management-account
 recovery over standing workforce bypass roles.
@@ -364,20 +408,36 @@ as described in `AGENTS.md`. Then run from the repository root:
 
 ```fish
 tofu -chdir=modules/aws/organizations/organization init -backend=false
+tofu -chdir=modules/aws/organizations init -backend=false
 tofu -chdir=modules/aws/organizations/organization validate
 python3 .github/scripts/run_opentofu_tests.py --module modules/aws/organizations/organization
+python3 .github/scripts/run_opentofu_tests.py --module modules/aws/organizations
 python3 modules/aws/organizations/organization/tests/test_network_access.py
 tofu fmt -check -diff -recursive
 ```
 
 Native tests check rendering, validation failures, creation-only behavior,
 attachment selection, and outputs. The supplementary standard-library Python
-suite inspects the **actual child-resource plans**, including metadata, tags,
-retention, and policy content, and evaluates the four emitted condition
-operators against a bounded truth table. It is run separately; native test
-discovery does not execute Python. Neither suite is a full AWS authorization
+suite inspects the **actual child-resource plans**, including all wrapper
+inputs, metadata, tags, retention, and policy content; evaluates the four
+emitted condition operators; and tests address moves using temporary mock
+state only. The organization module's hosted matrix job runs this suite after
+initializing both parent and child. Native discovery itself does not execute
+Python. Neither suite is a full AWS authorization
 simulator or proof of live country enforcement. Both use only mocked, plan-only
 resources and need no cloud credentials after provider installation.
+
+Approved endpoints and public network values may depend on the organization
+identifier. Nonempty-network and size checks therefore live in a built-in
+`terraform_data` guard downstream of organization creation and upstream of
+policy creation, not on the organization resource itself. Unknown network
+values defer these checks until available; invalid values must still block
+policy creation even when attachment is disabled. The guard has no remote
+actions or provisioners, but adds a managed state entry when enabled.
+
+Generate reference documentation with the workflow-pinned terraform-docs
+version and `--lockfile=false` so an ignored local provider lock file cannot
+replace the declared provider constraint with an installed version.
 
 SCPs have **no report-only mode**. Review existing access logs, create the policy
 unattached, then progress through sandbox, limited production organizational
@@ -652,6 +712,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | Name | Version |
 | ---- | ------- |
 | <a name="provider_aws"></a> [aws](#provider\_aws) | >= 6.0.0 |
+| <a name="provider_terraform"></a> [terraform](#provider\_terraform) | n/a |
 
 ## Modules
 
@@ -679,6 +740,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | [aws_organizations_policy_attachment.root_access_key_scp](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/organizations_policy_attachment) | resource |
 | [aws_organizations_policy_attachment.root_actions_scp](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/organizations_policy_attachment) | resource |
 | [aws_organizations_policy_attachment.security_services_scp](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/organizations_policy_attachment) | resource |
+| [terraform_data.network_access_scp_validation](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 
 ## Inputs
 
@@ -714,10 +776,10 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | <a name="input_network_access_scp_allowed_vpce_ids"></a> [network\_access\_scp\_allowed\_vpce\_ids](#input\_network\_access\_scp\_allowed\_vpce\_ids) | (Optional) Exact approved VPC endpoint IDs. An approved endpoint is an alternative to an approved public source IP; other endpoints and missing context are denied. Protect endpoint/network access separately. Empty means no private-path exception. | `list(string)` | `[]` | no |
 | <a name="input_network_access_scp_attachment_skip_destroy"></a> [network\_access\_scp\_attachment\_skip\_destroy](#input\_network\_access\_scp\_attachment\_skip\_destroy) | (Optional) Retain attachments when removed from state/configuration. WARNING: retained attachments keep enforcing the policy even when attach\_network\_access\_scp becomes false, and can prevent policy deletion. Leave false for normal managed rollback. | `bool` | `false` | no |
 | <a name="input_network_access_scp_description"></a> [network\_access\_scp\_description](#input\_network\_access\_scp\_description) | (Optional) Description of the network access SCP. | `string` | `"Denies covered member-account requests outside approved public networks or private endpoints; not a country-based sign-in restriction."` | no |
-| <a name="input_network_access_scp_exempted_role_arns"></a> [network\_access\_scp\_exempted\_role\_arns](#input\_network\_access\_scp\_exempted\_role\_arns) | (Optional) Exact IAM role ARNs exempt from this deny, including any path. Defaults to none. Wildcards, users, root, and assumed-role session ARNs are rejected. Exceptions reduce coverage; restrict role trust, assumption, passing, and modification separately. | `list(string)` | `[]` | no |
+| <a name="input_network_access_scp_exempted_role_arns"></a> [network\_access\_scp\_exempted\_role\_arns](#input\_network\_access\_scp\_exempted\_role\_arns) | (Optional) Exact IAM role ARNs exempt from this deny. Supports printable ASCII role paths up to 512 characters and role names up to 64 characters. Defaults to none. Wildcards, policy-variable expressions, users, root, and assumed-role session ARNs are rejected. Exceptions reduce coverage; restrict role trust, assumption, passing, and modification separately. | `list(string)` | `[]` | no |
 | <a name="input_network_access_scp_name"></a> [network\_access\_scp\_name](#input\_network\_access\_scp\_name) | (Optional) Name of the network access SCP. | `string` | `"DenyAccessOutsideApprovedNetworks"` | no |
 | <a name="input_network_access_scp_skip_destroy"></a> [network\_access\_scp\_skip\_destroy](#input\_network\_access\_scp\_skip\_destroy) | (Optional) Retain the policy when removed from state/configuration. This does not retain its attachments; attachment retention is controlled separately. Does not prevent policy updates. | `bool` | `false` | no |
-| <a name="input_network_access_scp_target_ids"></a> [network\_access\_scp\_target\_ids](#input\_network\_access\_scp\_target\_ids) | (Optional) Organization root, OU, or account IDs. With creation and attachment enabled, null selects the root, [] attaches nowhere, and an explicit list selects pilot targets. Duplicates are ignored. Explicit IDs must be known at plan time. | `list(string)` | `null` | no |
+| <a name="input_network_access_scp_target_ids"></a> [network\_access\_scp\_target\_ids](#input\_network\_access\_scp\_target\_ids) | (Optional) Organization root, OU, or account IDs. With creation and attachment enabled, null selects the root, [] attaches nowhere, and an explicit list selects pilot targets. Duplicates are ignored. Explicit IDs must be known at plan time. Switching between null and an explicit list containing the same root requires the state move documented in README.md to avoid detach/reattach. | `list(string)` | `null` | no |
 | <a name="input_region_scp_description"></a> [region\_scp\_description](#input\_region\_scp\_description) | (Optional) Description of the Region-deny SCP. | `string` | `"Denies regional AWS service actions outside the approved Regions in var.allowed_regions, exempting global services."` | no |
 | <a name="input_region_scp_exempted_actions"></a> [region\_scp\_exempted\_actions](#input\_region\_scp\_exempted\_actions) | (Optional) Additional actions merged into the built-in global-service NotAction list, for callers who depend on global services not covered out of the box (e.g. ["pricingplanmanager:*"]). Defaults to []. | `list(string)` | `[]` | no |
 | <a name="input_region_scp_exempted_principal_arns"></a> [region\_scp\_exempted\_principal\_arns](#input\_region\_scp\_exempted\_principal\_arns) | (Optional) List of IAM principal ARNs (wildcards allowed, e.g. arn:aws:iam::*:role/BreakGlassRole) excluded from the Region deny via an ArnNotLike condition on aws:PrincipalARN, so break-glass / execution roles are not locked out. When empty, no ArnNotLike condition is added. Defaults to []. | `list(string)` | `[]` | no |

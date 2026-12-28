@@ -24,6 +24,7 @@ run "disabled_by_default" {
   assert {
     condition = (
       length(module.network_access_scp) == 0 &&
+      length(terraform_data.network_access_scp_validation) == 0 &&
       length(aws_organizations_policy_attachment.network_access_scp) == 0 &&
       output.network_access_scp_id == null &&
       output.network_access_scp_arn == null &&
@@ -243,5 +244,26 @@ run "attachment_retention_is_explicit" {
   assert {
     condition     = aws_organizations_policy_attachment.network_access_scp["222222222222"].skip_destroy
     error_message = "Attachment retention must be passed through only when explicitly requested."
+  }
+}
+
+run "explicit_root_uses_id_address" {
+  command = plan
+
+  variables {
+    enable_network_access_scp           = true
+    attach_network_access_scp           = true
+    network_access_scp_allowed_vpce_ids = ["vpce-0123456789abcdef0"]
+    network_access_scp_target_ids       = ["r-abcd1234"]
+  }
+
+  assert {
+    condition = (
+      toset(keys(aws_organizations_policy_attachment.network_access_scp)) == toset(["r-abcd1234"]) &&
+      aws_organizations_policy_attachment.network_access_scp["r-abcd1234"].target_id == "r-abcd1234" &&
+      aws_organizations_policy_attachment.network_access_scp["r-abcd1234"].policy_id == output.network_access_scp_id &&
+      length(terraform_data.network_access_scp_validation) == 1
+    )
+    error_message = "Explicit roots retain ID-keyed addresses and a validation guard; switching from null requires the documented state move."
   }
 }

@@ -324,11 +324,6 @@ variable "enable_network_access_scp" {
   type        = bool
   nullable    = false
   default     = false
-
-  validation {
-    condition     = !var.enable_network_access_scp || length(var.network_access_scp_allowed_public_cidrs) + length(var.network_access_scp_allowed_vpce_ids) > 0
-    error_message = "When enable_network_access_scp is true, supply at least one approved public CIDR or private endpoint."
-  }
 }
 
 variable "attach_network_access_scp" {
@@ -382,7 +377,7 @@ variable "network_access_scp_allowed_vpce_ids" {
 }
 
 variable "network_access_scp_exempted_role_arns" {
-  description = "(Optional) Exact IAM role ARNs exempt from this deny, including any path. Defaults to none. Wildcards, users, root, and assumed-role session ARNs are rejected. Exceptions reduce coverage; restrict role trust, assumption, passing, and modification separately."
+  description = "(Optional) Exact IAM role ARNs exempt from this deny. Supports printable ASCII role paths up to 512 characters and role names up to 64 characters. Defaults to none. Wildcards, policy-variable expressions, users, root, and assumed-role session ARNs are rejected. Exceptions reduce coverage; restrict role trust, assumption, passing, and modification separately."
   type        = list(string)
   nullable    = false
   default     = []
@@ -390,14 +385,23 @@ variable "network_access_scp_exempted_role_arns" {
   validation {
     condition = alltrue([
       for arn in var.network_access_scp_exempted_role_arns :
-      can(regex("^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]{1,64}$", arn))
+      can(regex("^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role/([!-~]+/)?[A-Za-z0-9+=,.@_-]{1,64}$", arn)) &&
+      !can(regex("[*?]|\\$\\{", arn))
     ])
-    error_message = "network_access_scp_exempted_role_arns must contain exact IAM role ARNs with a 12-digit account ID and no wildcards."
+    error_message = "network_access_scp_exempted_role_arns must contain exact IAM role ARNs with a 12-digit account ID, printable ASCII paths, valid role names, and no wildcards or policy-variable expressions."
+  }
+
+  validation {
+    condition = alltrue([
+      for arn in var.network_access_scp_exempted_role_arns :
+      try(length(regex(":role(/.*/|/)[^/]+$", arn)[0]) <= 512, true)
+    ])
+    error_message = "Each exempted role ARN must have an IAM path of at most 512 characters, including its leading and trailing slashes."
   }
 }
 
 variable "network_access_scp_target_ids" {
-  description = "(Optional) Organization root, OU, or account IDs. With creation and attachment enabled, null selects the root, [] attaches nowhere, and an explicit list selects pilot targets. Duplicates are ignored. Explicit IDs must be known at plan time."
+  description = "(Optional) Organization root, OU, or account IDs. With creation and attachment enabled, null selects the root, [] attaches nowhere, and an explicit list selects pilot targets. Duplicates are ignored. Explicit IDs must be known at plan time. Switching between null and an explicit list containing the same root requires the state move documented in README.md to avoid detach/reattach."
   type        = list(string)
   default     = null
 

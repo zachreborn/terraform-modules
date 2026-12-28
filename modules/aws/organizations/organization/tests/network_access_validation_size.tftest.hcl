@@ -32,7 +32,7 @@ run "oversized_policy_fails_before_attachment" {
     enable_network_access_scp               = true
     network_access_scp_allowed_public_cidrs = [for i in range(700) : "203.0.${floor(i / 256)}.${i % 256}/32"]
   }
-  expect_failures = [aws_organizations_organization.org]
+  expect_failures = [terraform_data.network_access_scp_validation]
 }
 
 run "disabled_policy_does_not_require_scp_type_or_networks" {

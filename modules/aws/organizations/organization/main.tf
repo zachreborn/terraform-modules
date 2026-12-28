@@ -73,6 +73,26 @@ locals {
   )
 }
 
+resource "terraform_data" "network_access_scp_validation" {
+  count = var.enable_network_access_scp ? 1 : 0
+
+  # Networks may depend on the organization ID. Keep their checks downstream
+  # of organization creation, but upstream of policy creation and attachment.
+  depends_on = [aws_organizations_organization.org]
+
+  lifecycle {
+    precondition {
+      condition     = length(var.network_access_scp_allowed_public_cidrs) + length(var.network_access_scp_allowed_vpce_ids) > 0
+      error_message = "When enable_network_access_scp is true, supply at least one approved public CIDR or private endpoint."
+    }
+
+    precondition {
+      condition     = length(local.network_access_scp_content) <= 10240
+      error_message = "The compact network access SCP exceeds the AWS Organizations limit of 10,240 characters. Reduce the approved networks or role exceptions."
+    }
+  }
+}
+
 module "network_access_scp" {
   source = "../policy"
 
@@ -85,8 +105,8 @@ module "network_access_scp" {
   tags         = merge(tomap({ Name = var.network_access_scp_name }), var.tags)
   type         = "SERVICE_CONTROL_POLICY"
 
-  # Evaluate the creation prerequisites before attempting to create the policy.
-  depends_on = [aws_organizations_organization.org]
+  # Creation-only policies must pass the same guards as attached policies.
+  depends_on = [terraform_data.network_access_scp_validation]
 }
 
 resource "aws_organizations_policy_attachment" "network_access_scp" {
@@ -121,10 +141,6 @@ resource "aws_organizations_organization" "org" {
       error_message = "The network access SCP requires SERVICE_CONTROL_POLICY in enabled_policy_types, even when attachment is disabled."
     }
 
-    precondition {
-      condition     = !var.enable_network_access_scp || length(local.network_access_scp_content) <= 10240
-      error_message = "The compact network access SCP exceeds the AWS Organizations limit of 10,240 characters. Reduce the approved networks or role exceptions."
-    }
   }
 }
 
