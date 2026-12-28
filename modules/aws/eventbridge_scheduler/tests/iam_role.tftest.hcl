@@ -72,6 +72,11 @@ run "created_role_arn_is_wired_into_the_schedule_target" {
     condition     = output.target_invoke_policy_arn == "arn:aws:iam::123456789012:policy/mock-invoke-policy"
     error_message = "target_invoke_policy_arn should equal the created invoke policy's ARN."
   }
+
+  assert {
+    condition     = length(data.aws_caller_identity.current) == 1 && length(data.aws_partition.current) == 1 && length(data.aws_region.current) == 1 && length(module.target_role) == 1 && length(module.target_invoke_policy) == 1
+    error_message = "Default internal ownership must retain all five counted instances."
+  }
 }
 
 run "supplied_role_arn_skips_role_creation" {
@@ -81,6 +86,7 @@ run "supplied_role_arn_skips_role_creation" {
     name                = "example-schedule"
     schedule_expression = "rate(1 day)"
     target_arn          = "arn:aws:lambda:us-east-1:123456789012:function:example"
+    create_target_role  = false
     target_role_arn     = "arn:aws:iam::123456789012:role/external-role"
   }
 
@@ -112,6 +118,11 @@ run "supplied_role_arn_skips_role_creation" {
   assert {
     condition     = output.target_invoke_policy_json == null
     error_message = "target_invoke_policy_json should be null when the caller supplies target_role_arn."
+  }
+
+  assert {
+    condition     = length(data.aws_caller_identity.current) == 0 && length(data.aws_partition.current) == 0 && length(data.aws_region.current) == 0 && length(module.target_role) == 0 && length(module.target_invoke_policy) == 0
+    error_message = "External ownership must create no IAM or conditional context instances."
   }
 }
 

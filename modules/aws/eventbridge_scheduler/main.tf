@@ -18,19 +18,19 @@ terraform {
 ###########################
 # Data Sources
 ###########################
-# Only queried when this module creates the invoke role, so a caller supplying
-# target_role_arn incurs no extra API calls.
+# Only queried when this module creates the invoke role. External mode performs
+# no context lookups, even when the supplied role identity is unknown.
 
 data "aws_caller_identity" "current" {
-  count = local.create_target_role ? 1 : 0
+  count = var.create_target_role ? 1 : 0
 }
 
 data "aws_partition" "current" {
-  count = local.create_target_role ? 1 : 0
+  count = var.create_target_role ? 1 : 0
 }
 
 data "aws_region" "current" {
-  count = local.create_target_role ? 1 : 0
+  count = var.create_target_role ? 1 : 0
 }
 
 ###########################
@@ -38,8 +38,6 @@ data "aws_region" "current" {
 ###########################
 
 locals {
-  create_target_role = var.target_role_arn == null
-
   # Wrapped in try() because P1 (exactly one of name/name_prefix) is enforced as a
   # lifecycle precondition below, not a validation block (cross-variable checks
   # require Terraform >= 1.9). Without try(), an invalid all-null combination would
@@ -82,9 +80,9 @@ locals {
   # The schedule's own ARN is only knowable at plan time when var.name is set (a
   # name generated from name_prefix isn't known until apply), so the SourceArn
   # trust-policy condition is only added in that case.
-  schedule_arn_known = local.create_target_role && var.name != null
+  schedule_arn_known = var.create_target_role && var.name != null
 
-  assume_role_policy_json = local.create_target_role ? jsonencode({
+  assume_role_policy_json = var.create_target_role ? jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
@@ -108,7 +106,7 @@ locals {
     ]
   }) : null
 
-  invoke_policy_json = local.create_target_role ? jsonencode({
+  invoke_policy_json = var.create_target_role ? jsonencode({
     Version = "2012-10-17"
     Statement = concat(
       [
@@ -130,7 +128,7 @@ locals {
     )
   }) : null
 
-  target_role_arn = local.create_target_role ? module.target_role[0].arn : var.target_role_arn
+  target_role_arn = var.create_target_role ? module.target_role[0].arn : var.target_role_arn
 }
 
 ###########################
@@ -138,7 +136,7 @@ locals {
 ###########################
 
 module "target_invoke_policy" {
-  count  = local.create_target_role ? 1 : 0
+  count  = var.create_target_role ? 1 : 0
   source = "../iam/policy"
 
   name        = var.target_role_name
@@ -150,7 +148,7 @@ module "target_invoke_policy" {
 }
 
 module "target_role" {
-  count  = local.create_target_role ? 1 : 0
+  count  = var.create_target_role ? 1 : 0
   source = "../iam/role"
 
   name                 = var.target_role_name
@@ -296,6 +294,16 @@ resource "aws_scheduler_schedule" "this" {
   }
 
   lifecycle {
+    precondition {
+      condition     = var.create_target_role || var.target_role_arn != null
+      error_message = "target_role_arn must be provided when create_target_role is false."
+    }
+
+    precondition {
+      condition     = !var.create_target_role || var.target_role_arn == null
+      error_message = "target_role_arn must be null when create_target_role is true."
+    }
+
     # P1: exactly one of name / name_prefix must be set.
     precondition {
       condition     = (var.name != null) != (var.name_prefix != null)
@@ -319,8 +327,8 @@ resource "aws_scheduler_schedule" "this" {
     # action for (ECS and universal targets are not derivable -- see the comment
     # on local.derivable_target_actions).
     precondition {
-      condition     = !(local.create_target_role && var.target_role_policy_actions == null) || contains(keys(local.derivable_target_actions), local.target_service)
-      error_message = "The invoke action for target service '${local.target_service}' cannot be derived automatically (expected for ECS and universal targets). Set target_role_policy_actions (and usually target_role_policy_resources) explicitly, or supply target_role_arn."
+      condition     = !(var.create_target_role && var.target_role_policy_actions == null) || contains(keys(local.derivable_target_actions), local.target_service)
+      error_message = "The invoke action for target service '${local.target_service}' cannot be derived automatically (expected for ECS and universal targets). Set target_role_policy_actions (and usually target_role_policy_resources) explicitly, or set create_target_role = false and supply target_role_arn."
     }
 
     # P4: end_date must be strictly later than start_date when both are set.

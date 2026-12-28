@@ -161,8 +161,15 @@ variable "target_input" {
   default     = null
 }
 
+variable "create_target_role" {
+  description = "(Optional) Create the execution role and invoke policy through the shared IAM modules. Must be known during planning. When false, supply target_role_arn; when true, target_role_arn must be null. Explicit null uses the true default, not automatic selection."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "target_role_arn" {
-  description = "(Optional) ARN of an existing IAM role for EventBridge Scheduler to assume when invoking the target. When omitted, this module creates a least-privilege invoke role via modules/aws/iam/role and modules/aws/iam/policy."
+  description = "(Optional) Caller-managed execution role ARN. Required when create_target_role is false and prohibited when true. May be unknown until apply; select external ownership with create_target_role = false."
   type        = string
   default     = null
   validation {
@@ -310,10 +317,11 @@ variable "target_sqs_parameters" {
 ###########################
 # Created Invoke Role Variables
 ###########################
-# All of these are ignored when target_role_arn is supplied.
+# These settings affect provisioning only when create_target_role is true.
+# Their independent variable validations still apply in external mode.
 
 variable "target_role_name" {
-  description = "(Optional) Name of the invoke role and policy this module creates when target_role_arn is omitted. When null, a name_prefix derived from the schedule name is used instead."
+  description = "(Optional) Name of the invoke role and policy this module creates when create_target_role is true. When null, a name_prefix derived from the schedule name is used instead."
   type        = string
   default     = null
 }
