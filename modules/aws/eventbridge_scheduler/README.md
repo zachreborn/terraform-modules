@@ -206,27 +206,27 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 ## Requirements
 
 | Name | Version |
-|------|---------|
+| ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.3.0 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.14.0 |
 
 ## Providers
 
 | Name | Version |
-|------|---------|
-| <a name="provider_aws"></a> [aws](#provider\_aws) | 6.75.0 |
+| ---- | ------- |
+| <a name="provider_aws"></a> [aws](#provider\_aws) | >= 6.14.0 |
 
 ## Modules
 
 | Name | Source | Version |
-|------|--------|---------|
+| ---- | ------ | ------- |
 | <a name="module_target_invoke_policy"></a> [target\_invoke\_policy](#module\_target\_invoke\_policy) | ../iam/policy | n/a |
 | <a name="module_target_role"></a> [target\_role](#module\_target\_role) | ../iam/role | n/a |
 
 ## Resources
 
 | Name | Type |
-|------|------|
+| ---- | ---- |
 | [aws_scheduler_schedule.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/scheduler_schedule) | resource |
 | [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 | [aws_partition.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/partition) | data source |
@@ -235,7 +235,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 ## Inputs
 
 | Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
+| ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_action_after_completion"></a> [action\_after\_completion](#input\_action\_after\_completion) | (Optional) Action applied to the schedule after completing invocation of its target. | `string` | `null` | no |
 | <a name="input_create_target_role"></a> [create\_target\_role](#input\_create\_target\_role) | (Optional) Override creation of the internal invoke role and policy. Set false when supplying an external target\_role\_arn, including an ARN computed during the same apply. Set true to create the role and require target\_role\_arn to be null. Null preserves automatic selection for known target\_role\_arn values. An explicit override must be known during planning. | `bool` | `null` | no |
 | <a name="input_description"></a> [description](#input\_description) | (Optional) Brief description of the schedule. | `string` | `null` | no |
@@ -272,7 +272,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 ## Outputs
 
 | Name | Description |
-|------|-------------|
+| ---- | ----------- |
 | <a name="output_arn"></a> [arn](#output\_arn) | ARN of the schedule. |
 | <a name="output_group_name"></a> [group\_name](#output\_group\_name) | Schedule group the schedule belongs to. |
 | <a name="output_id"></a> [id](#output\_id) | Provider-returned ID of the schedule. |
