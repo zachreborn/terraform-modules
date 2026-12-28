@@ -36,15 +36,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # The terraform-docs/gh-actions action is not used here because its latest release (v1.4.1)
-      # still bundles terraform-docs v0.20.0, whereas this repo standardizes on v0.24.0 (whose
-      # Providers-table rendering differs, e.g. ">= 3.17.0" instead of "3.17.0"). We install the
-      # pinned binary directly and verify it against the upstream-published SHA256 so the
-      # supply-chain posture matches the SHA-pinned-actions policy in AGENTS.md.
+      # Install a reviewed release explicitly rather than relying on a floating
+      # latest download or an action-bundled version. Keep this aligned with
+      # modules/.terraform-docs.yml and verify the upstream package checksum.
       - name: Install terraform-docs (pinned)
         env:
-          TERRAFORM_DOCS_VERSION: v0.24.0
-          TERRAFORM_DOCS_SHA256: 9005daf969de0b50134493a2c00078b49f5f5b39d021cda7c89bf4d4f3d776d3
+          TERRAFORM_DOCS_VERSION: v0.25.1
+          TERRAFORM_DOCS_SHA256: 246f1a3211c9dbbed4c4af82b856dbd40acda78816ac8cdb5203c2869b659c76
         run: |
           set -euo pipefail
           tarball="terraform-docs-${TERRAFORM_DOCS_VERSION}-linux-amd64.tar.gz"
