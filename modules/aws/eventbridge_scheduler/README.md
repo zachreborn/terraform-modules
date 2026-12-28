@@ -77,12 +77,6 @@ module "paylocity_sync_schedule" {
 }
 ```
 
-For an existing role, keep `create_target_role = false` and pass its ARN instead.
-An ordering dependency is not needed for resource-count planning; the dependency
-above addresses permission-attachment readiness only. Encryption, dead-letter
-queue permissions, and container task-role passing remain the external owner's
-responsibility. Scope different actions to their appropriate resource types.
-
 ### Flexible Time Window with a Non-UTC Timezone
 
 ```hcl
@@ -120,7 +114,8 @@ data "aws_region" "current" {}
 module "queue_invoke_policy" {
   source = "github.com/zachreborn/terraform-modules//modules/aws/iam/policy"
 
-  name = "queue-drainer-invoke"
+  name        = "queue-drainer-invoke"
+  description = "Allow the Scheduler execution role to send messages to the work queue."
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -167,6 +162,12 @@ module "queue_drainer_schedule" {
 }
 ```
 
+For an existing role, keep `create_target_role = false` and pass its ARN instead.
+An ordering dependency is not needed for resource-count planning; the dependency
+above addresses permission-attachment readiness only. Encryption, dead-letter
+queue permissions, and container task-role passing remain the external owner's
+responsibility. Scope different actions to their appropriate resource types.
+
 ### ECS Target with Explicit Invoke Policy Actions
 
 ECS targets are not derivable automatically (the schedule's `target_arn` is the *cluster* ARN, but the invoke policy must be scoped to the task definition and paired with `iam:PassRole`), so `target_role_policy_actions` and `target_role_policy_resources` must be supplied explicitly.
@@ -211,7 +212,7 @@ This is a **breaking change**: supplying an ARN no longer automatically selects
 external ownership.
 
 - Existing module-created roles retain the true default; no caller input change is required.
-- Existing external-role callers must add `create_target_role = false` alongside their ARN reference. Otherwise planning fails with a role-input conflict.
+- Existing external-role callers must add `create_target_role = false` alongside their ARN reference. If the supplied identity is already known, omitting the flag fails during planning. If it is unknown, the conflict check defers until apply: the plan can succeed and include a new internal role and policy, which may be created before the conflict fails. A successful plan is therefore not evidence of a safe upgrade without the explicit false flag.
 - Explicit null for `create_target_role` uses the true default. It does not enable an automatic mode.
 - Preserving the previous ownership mode preserves resource addresses and requires no state moves. Changing ownership is not a no-op: switching a generated role to external management requires a separately reviewed transfer of its role, policy, and attachments. Merely passing the old ARN does not transfer ownership and may leave internally managed resources planned for destruction.
 
