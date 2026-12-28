@@ -39,6 +39,93 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "default_group"
+  mock_resource "aws_scheduler_schedule" {
+    defaults = {
+      arn        = "arn:aws:scheduler:us-east-1:123456789012:schedule/default/example"
+      id         = "default/example"
+      group_name = "default"
+    }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = {
+      arn  = "arn:aws:iam::123456789012:role/mock-scheduler-role"
+      name = "mock-scheduler-role"
+    }
+  }
+
+  mock_resource "aws_iam_policy" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:policy/mock-invoke-policy"
+      id  = "arn:aws:iam::123456789012:policy/mock-invoke-policy"
+    }
+  }
+
+  mock_data "aws_caller_identity" {
+    defaults = {
+      account_id = "123456789012"
+    }
+  }
+
+  mock_data "aws_partition" {
+    defaults = {
+      partition = "aws"
+    }
+  }
+
+  mock_data "aws_region" {
+    defaults = {
+      region = "us-east-1"
+    }
+  }
+}
+
+mock_provider "aws" {
+  alias = "generated_schedule"
+  mock_resource "aws_scheduler_schedule" {
+    defaults = {
+      arn        = "arn:aws:scheduler:us-east-1:123456789012:schedule/default/example"
+      id         = "default/example"
+      group_name = "default"
+      name       = "example-generated-name"
+    }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = {
+      arn  = "arn:aws:iam::123456789012:role/mock-scheduler-role"
+      name = "mock-scheduler-role"
+    }
+  }
+
+  mock_resource "aws_iam_policy" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:policy/mock-invoke-policy"
+      id  = "arn:aws:iam::123456789012:policy/mock-invoke-policy"
+    }
+  }
+
+  mock_data "aws_caller_identity" {
+    defaults = {
+      account_id = "123456789012"
+    }
+  }
+
+  mock_data "aws_partition" {
+    defaults = {
+      partition = "aws"
+    }
+  }
+
+  mock_data "aws_region" {
+    defaults = {
+      region = "us-east-1"
+    }
+  }
+}
+
 run "plan_succeeds_with_valid_baseline" {
   command = plan
 
@@ -80,7 +167,8 @@ run "plan_succeeds_with_valid_baseline" {
 }
 
 run "outputs_expose_schedule_attributes" {
-  command = plan
+  command   = plan
+  providers = { aws = aws.default_group }
 
   variables {
     name                = "example-schedule"
@@ -126,6 +214,30 @@ run "outputs_expose_schedule_attributes" {
   assert {
     condition     = output.target_arn == aws_scheduler_schedule.this.target[0].arn
     error_message = "target_arn output should equal the resource's target[0].arn attribute."
+  }
+  assert {
+    condition     = output.name == "example-schedule"
+    error_message = "name output must equal the exact configured or provider-resolved value."
+  }
+  assert {
+    condition     = output.group_name == "default"
+    error_message = "group_name output must equal the exact configured or provider-resolved value."
+  }
+  assert {
+    condition     = output.state == "ENABLED"
+    error_message = "state output must equal the exact configured or provider-resolved value."
+  }
+  assert {
+    condition     = output.schedule_expression == "rate(1 day)"
+    error_message = "schedule_expression output must equal the exact configured or provider-resolved value."
+  }
+  assert {
+    condition     = output.schedule_expression_timezone == "UTC"
+    error_message = "schedule_expression_timezone output must equal the exact configured or provider-resolved value."
+  }
+  assert {
+    condition     = output.target_arn == "arn:aws:lambda:us-east-1:123456789012:function:example"
+    error_message = "target_arn output must equal the exact configured or provider-resolved value."
   }
 }
 
@@ -297,3 +409,19 @@ run "region_override_is_honored" {
 # Do NOT weaken these assertions (or any you add) to force a pass. If a `run` block fails,
 # treat it as a signal that the module code has a bug and fix the root cause in main.tf /
 # variables.tf / outputs.tf, then re-run `tofu test` until it passes for the right reason.
+run "generated_schedule_name_output_after_apply" {
+  command   = apply
+  providers = { aws = aws.generated_schedule }
+
+  variables {
+    name_prefix         = "example-"
+    schedule_expression = "rate(1 day)"
+    target_arn          = "arn:aws:lambda:us-east-1:123456789012:function:example"
+    create_target_role  = true
+  }
+
+  assert {
+    condition     = output.name == "example-generated-name" && output.target_role_name == "mock-scheduler-role"
+    error_message = "Generated schedule and role names must expose exact provider-returned results after apply."
+  }
+}

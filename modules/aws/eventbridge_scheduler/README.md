@@ -94,16 +94,59 @@ module "nightly_report_schedule" {
 
 ### Caller-Supplied Invoke Role
 
-When `target_role_arn` is set, this module does not create an invoke role or policy.
+Set `create_target_role = false` to select external mode independently of the
+role identity. The role may be created in the same apply: its ARN need not be
+known during the initial plan. This module creates no internal role or policy
+and performs no conditional AWS context lookups in external mode.
 
 ```hcl
+module "scheduler_role" {
+  source = "github.com/zachreborn/terraform-modules//modules/aws/iam/role"
+
+  name = "queue-drainer-scheduler"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "scheduler.amazonaws.com" }
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+        ArnEquals = {
+          "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:scheduler:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:schedule/default/queue-drainer"
+        }
+      }
+    }]
+  })
+  policy_arns = [module.queue_invoke_policy.arn]
+}
+
+module "queue_invoke_policy" {
+  source = "github.com/zachreborn/terraform-modules//modules/aws/iam/policy"
+
+  name = "queue-drainer-invoke"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["sqs:SendMessage"]
+      Resource = [aws_sqs_queue.work.arn]
+    }]
+  })
+}
+
+data "aws_caller_identity" "current" {}
+data "aws_partition" "current" {}
+data "aws_region" "current" {}
+
 module "queue_drainer_schedule" {
   source = "github.com/zachreborn/terraform-modules//modules/aws/eventbridge_scheduler"
 
-  name             = "queue-drainer"
+  name                = "queue-drainer"
   schedule_expression = "rate(5 minutes)"
-  target_arn       = aws_sqs_queue.work.arn
-  target_role_arn  = aws_iam_role.existing_scheduler_role.arn
+  target_arn          = aws_sqs_queue.work.arn
+  create_target_role  = false
+  target_role_arn     = module.scheduler_role.arn
 }
 ```
 
@@ -139,15 +182,18 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 
 ## Prerequisites
 
-- The target (Lambda function, SQS queue, state machine, ECS cluster, etc.) must already exist; this module only invokes it, it does not create it.
-- If `kms_key_arn` is set, the customer-managed KMS key must already exist. This module does not call `modules/aws/kms`.
-- If `target_dead_letter_arn` is set, the destination SQS queue must already exist. This module does not call `modules/aws/sqs_queue`, but it does extend the generated invoke policy with `sqs:SendMessage` on that queue.
-- If `group_name` is set, the schedule group must already exist. This module only consumes a group by name; it does not create `aws_scheduler_schedule_group` resources.
+- The caller must provision the target (Lambda function, SQS queue, state machine, ECS cluster, etc.); this module only invokes it.
+- If `kms_key_arn` is set, the caller must provision the customer-managed KMS key. This module does not call `modules/aws/kms`.
+- If `target_dead_letter_arn` is set, the caller must provision the destination SQS queue. This module does not call `modules/aws/sqs_queue`, but it does extend the generated invoke policy with `sqs:SendMessage` on that queue.
+- If `group_name` is set, the caller must provision the schedule group. This module only consumes a group by name; it does not create `aws_scheduler_schedule_group` resources.
+- These dependencies, including an external invoke role and its permissions, may be created in the same configuration and apply; pass their module/resource references normally.
 
 ## Notes / Design Decisions
 
 - **`aws_scheduler_schedule` accepts no `tags` argument.** EventBridge Scheduler supports tags on schedule *groups*, not on individual schedules, so `var.tags` reaches only the composed invoke role and policy this module creates — never the schedule resource itself.
-- **Least-privilege invoke action derivation.** When `target_role_arn` is omitted, the generated invoke policy is scoped to `target_arn` (never `"*"`) using an action derived from the ARN's service namespace (e.g. `lambda:InvokeFunction`, `sqs:SendMessage`). ECS and universal targets (`arn:<partition>:scheduler:::aws-sdk:<service>:<action>`) cannot be derived this way and fail the plan with a clear message directing the caller to set `target_role_policy_actions` (and usually `target_role_policy_resources`) explicitly.
+- **Role selection (`create_target_role`).** `null` (the default, including an omitted override) preserves automatic selection for known inputs: null `target_role_arn` creates the internal role, and a non-null ARN uses external mode. `true` explicitly creates the role and requires a null `target_role_arn`; `false` explicitly selects external mode and requires a non-null `target_role_arn`. The two invalid explicit combinations fail with resource precondition diagnostics. Checks involving an unknown identity defer until it resolves; an external identity resolving to null fails rather than silently creating an internal role.
+- **The explicit override must be known during planning.** For a computed external ARN, set `create_target_role = false`. Leaving the override null with an ARN of unknown nullness retains the legacy `Invalid count argument` limitation. Internal role creation remains the unchanged default when both inputs are omitted. Created-role inputs are ignored for provisioning in external mode, but their independent variable validations still apply. Mode changes intentionally change IAM ownership; unchanged modes preserve existing addresses without state migration.
+- **Least-privilege invoke action derivation.** In internal mode, the generated invoke policy is scoped to `target_arn` (never `"*"`) using an action derived from the ARN's service namespace (e.g. `lambda:InvokeFunction`, `sqs:SendMessage`). ECS and universal targets (`arn:<partition>:scheduler:::aws-sdk:<service>:<action>`) cannot be derived this way and fail the plan with a clear message directing the caller to set `target_role_policy_actions` (and usually `target_role_policy_resources`) explicitly. External mode does not require internal policy actions for these targets; the caller manages external-role permissions.
 - **`aws:SourceArn` is omitted under `name_prefix`.** The generated trust policy always pins `aws:SourceAccount`. It additionally pins `aws:SourceArn` to the schedule's constructed ARN, but only when `name` is set — under `name_prefix` the final name isn't known until apply, so that condition is left out and only `aws:SourceAccount` applies.
 - **Provider floor is `>= 6.14.0`, above the repo's `>= 6.0.0` baseline.** `action_after_completion` was added to `aws_scheduler_schedule` in `hashicorp/aws` v6.14.0 ([PR #44264](https://github.com/hashicorp/terraform-provider-aws/pull/44264)); every other argument this module sets exists at the repo baseline. Callers pinned to `hashicorp/aws` 6.0–6.13 cannot use this module.
 - **Single schedule per module call.** This module manages one schedule, matching its closest sibling `modules/aws/cloudwatch/event`. Callers needing many schedules should use `for_each` on the module block rather than a map/YAML fan-out input, since each schedule's optional composed invoke role and policy would otherwise require its own nested fan-out.
@@ -160,27 +206,27 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 ## Requirements
 
 | Name | Version |
-| ---- | ------- |
+|------|---------|
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.3.0 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.14.0 |
 
 ## Providers
 
 | Name | Version |
-| ---- | ------- |
-| <a name="provider_aws"></a> [aws](#provider\_aws) | >= 6.14.0 |
+|------|---------|
+| <a name="provider_aws"></a> [aws](#provider\_aws) | 6.75.0 |
 
 ## Modules
 
 | Name | Source | Version |
-| ---- | ------ | ------- |
+|------|--------|---------|
 | <a name="module_target_invoke_policy"></a> [target\_invoke\_policy](#module\_target\_invoke\_policy) | ../iam/policy | n/a |
 | <a name="module_target_role"></a> [target\_role](#module\_target\_role) | ../iam/role | n/a |
 
 ## Resources
 
 | Name | Type |
-| ---- | ---- |
+|------|------|
 | [aws_scheduler_schedule.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/scheduler_schedule) | resource |
 | [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 | [aws_partition.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/partition) | data source |
@@ -189,8 +235,9 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 ## Inputs
 
 | Name | Description | Type | Default | Required |
-| ---- | ----------- | ---- | ------- | :------: |
+|------|-------------|------|---------|:--------:|
 | <a name="input_action_after_completion"></a> [action\_after\_completion](#input\_action\_after\_completion) | (Optional) Action applied to the schedule after completing invocation of its target. | `string` | `null` | no |
+| <a name="input_create_target_role"></a> [create\_target\_role](#input\_create\_target\_role) | (Optional) Override creation of the internal invoke role and policy. Set false when supplying an external target\_role\_arn, including an ARN computed during the same apply. Set true to create the role and require target\_role\_arn to be null. Null preserves automatic selection for known target\_role\_arn values. An explicit override must be known during planning. | `bool` | `null` | no |
 | <a name="input_description"></a> [description](#input\_description) | (Optional) Brief description of the schedule. | `string` | `null` | no |
 | <a name="input_end_date"></a> [end\_date](#input\_end\_date) | (Optional) UTC RFC3339 instant before which the schedule can invoke its target, e.g. 2030-01-01T01:00:00Z. Ignored for one-time schedules. Must be strictly later than start\_date when both are set. | `string` | `null` | no |
 | <a name="input_flexible_time_window"></a> [flexible\_time\_window](#input\_flexible\_time\_window) | (Optional) Configures the time window during which EventBridge Scheduler may invoke the schedule. | <pre>object({<br/>    mode                      = optional(string, "OFF")<br/>    maximum_window_in_minutes = optional(number)<br/>  })</pre> | <pre>{<br/>  "mode": "OFF"<br/>}</pre> | no |
@@ -212,9 +259,9 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | <a name="input_target_kinesis_parameters"></a> [target\_kinesis\_parameters](#input\_target\_kinesis\_parameters) | (Optional) Templated target parameters for the Amazon Kinesis PutRecord API operation. | <pre>object({<br/>    partition_key = string<br/>  })</pre> | `null` | no |
 | <a name="input_target_retry_policy"></a> [target\_retry\_policy](#input\_target\_retry\_policy) | (Optional) Retry policy settings for the target. | <pre>object({<br/>    maximum_event_age_in_seconds = optional(number)<br/>    maximum_retry_attempts       = optional(number)<br/>  })</pre> | `null` | no |
 | <a name="input_target_role_additional_policy_arns"></a> [target\_role\_additional\_policy\_arns](#input\_target\_role\_additional\_policy\_arns) | (Optional) Additional managed or customer-managed policy ARNs to attach to the created invoke role alongside the generated least-privilege policy (e.g. kms:GenerateDataKey for an encrypted SQS target). | `list(string)` | `[]` | no |
-| <a name="input_target_role_arn"></a> [target\_role\_arn](#input\_target\_role\_arn) | (Optional) ARN of an existing IAM role for EventBridge Scheduler to assume when invoking the target. When omitted, this module creates a least-privilege invoke role via modules/aws/iam/role and modules/aws/iam/policy. | `string` | `null` | no |
+| <a name="input_target_role_arn"></a> [target\_role\_arn](#input\_target\_role\_arn) | (Optional) External invoke role ARN for EventBridge Scheduler to assume when invoking the target. Required when create\_target\_role is false and prohibited when it is true. For an unknown ARN computed during the same apply, set create\_target\_role = false. With a null override, a known null ARN creates a least-privilege role via modules/aws/iam/role and modules/aws/iam/policy; a known non-null ARN selects external mode. | `string` | `null` | no |
 | <a name="input_target_role_max_session_duration"></a> [target\_role\_max\_session\_duration](#input\_target\_role\_max\_session\_duration) | (Optional) Maximum session duration, in seconds, for the created invoke role. | `number` | `3600` | no |
-| <a name="input_target_role_name"></a> [target\_role\_name](#input\_target\_role\_name) | (Optional) Name of the invoke role and policy this module creates when target\_role\_arn is omitted. When null, a name\_prefix derived from the schedule name is used instead. | `string` | `null` | no |
+| <a name="input_target_role_name"></a> [target\_role\_name](#input\_target\_role\_name) | (Optional) Name of the invoke role and policy this module creates in internal mode. When null, a name\_prefix derived from the schedule name is used instead. | `string` | `null` | no |
 | <a name="input_target_role_path"></a> [target\_role\_path](#input\_target\_role\_path) | (Optional) Path for the created invoke role and policy. | `string` | `"/"` | no |
 | <a name="input_target_role_permissions_boundary"></a> [target\_role\_permissions\_boundary](#input\_target\_role\_permissions\_boundary) | (Optional) ARN of the permissions boundary policy for the created invoke role. | `string` | `null` | no |
 | <a name="input_target_role_policy_actions"></a> [target\_role\_policy\_actions](#input\_target\_role\_policy\_actions) | (Optional) IAM actions the created invoke policy allows. Overrides the action this module would otherwise derive from target\_arn's service namespace. Required when the target service cannot be derived (e.g. ECS, universal targets). | `list(string)` | `null` | no |
@@ -225,21 +272,21 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 ## Outputs
 
 | Name | Description |
-| ---- | ----------- |
+|------|-------------|
 | <a name="output_arn"></a> [arn](#output\_arn) | ARN of the schedule. |
 | <a name="output_group_name"></a> [group\_name](#output\_group\_name) | Schedule group the schedule belongs to. |
-| <a name="output_id"></a> [id](#output\_id) | ID of the schedule (its name). |
+| <a name="output_id"></a> [id](#output\_id) | Provider-returned ID of the schedule. |
 | <a name="output_name"></a> [name](#output\_name) | Resolved name of the schedule, including one generated from name\_prefix. |
 | <a name="output_schedule_expression"></a> [schedule\_expression](#output\_schedule\_expression) | The applied schedule expression. |
 | <a name="output_schedule_expression_timezone"></a> [schedule\_expression\_timezone](#output\_schedule\_expression\_timezone) | The applied schedule expression timezone. |
 | <a name="output_state"></a> [state](#output\_state) | Whether the schedule is enabled or disabled, as applied. |
 | <a name="output_target_arn"></a> [target\_arn](#output\_target\_arn) | ARN of the invoked target, read from the schedule's target block. |
 | <a name="output_target_assume_role_policy_json"></a> [target\_assume\_role\_policy\_json](#output\_target\_assume\_role\_policy\_json) | Generated trust policy document for the created invoke role; null when no role was created. |
-| <a name="output_target_invoke_policy_arn"></a> [target\_invoke\_policy\_arn](#output\_target\_invoke\_policy\_arn) | ARN of the generated invoke policy; null when the caller supplied target\_role\_arn. |
+| <a name="output_target_invoke_policy_arn"></a> [target\_invoke\_policy\_arn](#output\_target\_invoke\_policy\_arn) | ARN of the generated invoke policy in internal mode; null in external mode. |
 | <a name="output_target_invoke_policy_json"></a> [target\_invoke\_policy\_json](#output\_target\_invoke\_policy\_json) | Generated least-privilege invoke policy document; null when no role was created. |
 | <a name="output_target_role_arn"></a> [target\_role\_arn](#output\_target\_role\_arn) | Resolved invoke role ARN, whether supplied via target\_role\_arn or created by this module. |
-| <a name="output_target_role_created"></a> [target\_role\_created](#output\_target\_role\_created) | True when this module created the invoke role. |
-| <a name="output_target_role_name"></a> [target\_role\_name](#output\_target\_role\_name) | Name of the invoke role created by this module; null when the caller supplied target\_role\_arn. |
+| <a name="output_target_role_created"></a> [target\_role\_created](#output\_target\_role\_created) | Effective invoke-role creation decision; known false in explicit external mode even when target\_role\_arn is unknown. |
+| <a name="output_target_role_name"></a> [target\_role\_name](#output\_target\_role\_name) | Name of the invoke role created by this module in internal mode; null in external mode. |
 <!-- END_TF_DOCS -->
 
 <!-- LICENSE -->

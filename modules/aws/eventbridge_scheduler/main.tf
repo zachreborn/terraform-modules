@@ -18,8 +18,8 @@ terraform {
 ###########################
 # Data Sources
 ###########################
-# Only queried when this module creates the invoke role, so a caller supplying
-# target_role_arn incurs no extra API calls.
+# Only queried when this module creates the invoke role, so a caller selecting
+# external mode incurs no extra API calls.
 
 data "aws_caller_identity" "current" {
   count = local.create_target_role ? 1 : 0
@@ -38,7 +38,7 @@ data "aws_region" "current" {
 ###########################
 
 locals {
-  create_target_role = var.target_role_arn == null
+  create_target_role = var.create_target_role != null ? var.create_target_role : var.target_role_arn == null
 
   # Wrapped in try() because P1 (exactly one of name/name_prefix) is enforced as a
   # lifecycle precondition below, not a validation block (cross-variable checks
@@ -296,6 +296,16 @@ resource "aws_scheduler_schedule" "this" {
   }
 
   lifecycle {
+    precondition {
+      condition     = var.create_target_role != false || var.target_role_arn != null
+      error_message = "target_role_arn must be provided when create_target_role is false."
+    }
+
+    precondition {
+      condition     = var.create_target_role != true || var.target_role_arn == null
+      error_message = "target_role_arn must be null when create_target_role is true."
+    }
+
     # P1: exactly one of name / name_prefix must be set.
     precondition {
       condition     = (var.name != null) != (var.name_prefix != null)

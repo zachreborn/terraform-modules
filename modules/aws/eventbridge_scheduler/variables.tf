@@ -161,8 +161,15 @@ variable "target_input" {
   default     = null
 }
 
+variable "create_target_role" {
+  description = "(Optional) Override creation of the internal invoke role and policy. Set false when supplying an external target_role_arn, including an ARN computed during the same apply. Set true to create the role and require target_role_arn to be null. Null preserves automatic selection for known target_role_arn values. An explicit override must be known during planning."
+  type        = bool
+  default     = null
+  nullable    = true
+}
+
 variable "target_role_arn" {
-  description = "(Optional) ARN of an existing IAM role for EventBridge Scheduler to assume when invoking the target. When omitted, this module creates a least-privilege invoke role via modules/aws/iam/role and modules/aws/iam/policy."
+  description = "(Optional) External invoke role ARN for EventBridge Scheduler to assume when invoking the target. Required when create_target_role is false and prohibited when it is true. For an unknown ARN computed during the same apply, set create_target_role = false. With a null override, a known null ARN creates a least-privilege role via modules/aws/iam/role and modules/aws/iam/policy; a known non-null ARN selects external mode."
   type        = string
   default     = null
   validation {
@@ -310,10 +317,11 @@ variable "target_sqs_parameters" {
 ###########################
 # Created Invoke Role Variables
 ###########################
-# All of these are ignored when target_role_arn is supplied.
+# These inputs are ignored for role provisioning in external mode; their
+# independent variable validations still apply.
 
 variable "target_role_name" {
-  description = "(Optional) Name of the invoke role and policy this module creates when target_role_arn is omitted. When null, a name_prefix derived from the schedule name is used instead."
+  description = "(Optional) Name of the invoke role and policy this module creates in internal mode. When null, a name_prefix derived from the schedule name is used instead."
   type        = string
   default     = null
 }

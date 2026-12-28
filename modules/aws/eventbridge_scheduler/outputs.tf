@@ -8,7 +8,7 @@ output "arn" {
 }
 
 output "id" {
-  description = "ID of the schedule (its name)."
+  description = "Provider-returned ID of the schedule."
   value       = aws_scheduler_schedule.this.id
 }
 
@@ -52,17 +52,17 @@ output "target_role_arn" {
 }
 
 output "target_role_name" {
-  description = "Name of the invoke role created by this module; null when the caller supplied target_role_arn."
+  description = "Name of the invoke role created by this module in internal mode; null in external mode."
   value       = local.create_target_role ? module.target_role[0].name : null
 }
 
 output "target_role_created" {
-  description = "True when this module created the invoke role."
+  description = "Effective invoke-role creation decision; known false in explicit external mode even when target_role_arn is unknown."
   value       = local.create_target_role
 }
 
 output "target_invoke_policy_arn" {
-  description = "ARN of the generated invoke policy; null when the caller supplied target_role_arn."
+  description = "ARN of the generated invoke policy in internal mode; null in external mode."
   value       = local.create_target_role ? module.target_invoke_policy[0].arn : null
 }
 
