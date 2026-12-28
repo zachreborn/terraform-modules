@@ -52,18 +52,18 @@ output "target_role_arn" {
 }
 
 output "target_role_name" {
-  description = "Name of the invoke role created by this module; null when the caller supplied target_role_arn."
-  value       = local.create_target_role ? module.target_role[0].name : null
+  description = "Name of the invoke role created by this module; null when create_target_role is false."
+  value       = var.create_target_role ? module.target_role[0].name : null
 }
 
 output "target_role_created" {
-  description = "True when this module created the invoke role."
-  value       = local.create_target_role
+  description = "Explicit role-creation decision; known during planning independently of target_role_arn."
+  value       = var.create_target_role
 }
 
 output "target_invoke_policy_arn" {
-  description = "ARN of the generated invoke policy; null when the caller supplied target_role_arn."
-  value       = local.create_target_role ? module.target_invoke_policy[0].arn : null
+  description = "ARN of the generated invoke policy; null when create_target_role is false."
+  value       = var.create_target_role ? module.target_invoke_policy[0].arn : null
 }
 
 output "target_assume_role_policy_json" {
