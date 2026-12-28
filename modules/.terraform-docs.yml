@@ -1,5 +1,10 @@
 ---
+version: "= 0.24.0"
+
 formatter: markdown table
+
+settings:
+  lockfile: false
 
 recursive:
   enabled: false
