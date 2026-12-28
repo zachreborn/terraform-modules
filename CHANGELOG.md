@@ -1,5 +1,22 @@
 # Changelog
 
+## [19.0.0](https://github.com/zachreborn/terraform-modules/compare/v18.1.0...v19.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **stack-set:** add guarded instance adoption ([#564](https://github.com/zachreborn/terraform-modules/issues/564))
+* **scheduler:** Existing external-role callers must set `create_target_role = false` alongside `target_role_arn`. Supplying an ARN no longer implicitly selects external ownership. The non-nullable boolean defaults to true; explicit null uses that default, not an automatic mode.
+
+### Features
+
+* **stack-set:** add guarded instance adoption ([#564](https://github.com/zachreborn/terraform-modules/issues/564)) ([c188928](https://github.com/zachreborn/terraform-modules/commit/c188928a5c87472851e634380c0fea39a2a4eb9e))
+
+
+### Bug Fixes
+
+* **scheduler:** make role ownership explicit ([#588](https://github.com/zachreborn/terraform-modules/issues/588)) ([4979b1a](https://github.com/zachreborn/terraform-modules/commit/4979b1a455e4afc21c21fb30f3440694b51c6315))
+
 ## [18.1.0](https://github.com/zachreborn/terraform-modules/compare/v18.0.0...v18.1.0) (2026-12-14)
 
 
