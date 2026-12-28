@@ -71,6 +71,70 @@ variable "organization" {
 }
 
 ############################################################
+# Independent Network Policy Overrides
+############################################################
+
+variable "enable_network_access_scp" {
+  description = "(Optional) Top-level override of organization.enable_network_access_scp. Null preserves the nested value and child default. Keep organization configuration independent of resources that consume organization_id."
+  type        = bool
+  default     = null
+}
+
+variable "attach_network_access_scp" {
+  description = "(Optional) Top-level override of organization.attach_network_access_scp. Null preserves the nested value and child default; false explicitly disables attachment."
+  type        = bool
+  default     = null
+}
+
+variable "network_access_scp_allowed_public_cidrs" {
+  description = "(Optional) Independently evaluated public CIDR override. Use this top-level input for networks derived from organization_id, not fields inside organization. Null preserves nested configuration; [] clears it."
+  type        = list(string)
+  default     = null
+}
+
+variable "network_access_scp_allowed_vpce_ids" {
+  description = "(Optional) Independently evaluated endpoint ID override. Use with the narrow organization_id output when endpoint configuration depends on the organization. Null preserves nested configuration; [] clears it."
+  type        = list(string)
+  default     = null
+}
+
+variable "network_access_scp_exempted_role_arns" {
+  description = "(Optional) Independently evaluated exact-role exception override. Null preserves nested configuration; [] clears it. Child validation and exception-security requirements still apply."
+  type        = list(string)
+  default     = null
+}
+
+variable "network_access_scp_target_ids" {
+  description = "(Optional) Independently evaluated attachment-target override. Null preserves nested configuration (whose default selects the root); [] attaches nowhere. Existing root-form state-migration requirements still apply."
+  type        = list(string)
+  default     = null
+}
+
+variable "network_access_scp_name" {
+  description = "(Optional) Independently evaluated policy-name override. Null preserves the nested value and child default."
+  type        = string
+  default     = null
+}
+
+variable "network_access_scp_description" {
+  description = "(Optional) Independently evaluated policy-description override. Null preserves the nested value and child default."
+  type        = string
+  default     = null
+}
+
+variable "network_access_scp_skip_destroy" {
+  description = "(Optional) Policy-retention override. Null preserves nested configuration and the child default; false explicitly disables retention."
+  type        = bool
+  default     = null
+}
+
+variable "network_access_scp_attachment_skip_destroy" {
+  description = "(Optional) Attachment-retention override. Null preserves nested configuration; false disables retention. True can leave policy enforcement outside state when attachments are removed."
+  type        = bool
+  default     = null
+}
+
+############################################################
 # Organizational Units
 ############################################################
 

@@ -26,7 +26,7 @@ run "organization_unset_creates_no_org_resource" {
   }
 
   assert {
-    condition     = output.organization == null
+    condition     = output.organization == null && output.organization_id == null
     error_message = "organization output should be null when var.organization is unset."
   }
 
@@ -56,7 +56,7 @@ run "organization_set_creates_org_resource" {
   }
 
   assert {
-    condition     = output.organization.id != null
+    condition     = output.organization.id != null && output.organization_id == output.organization.id
     error_message = "organization output should expose a mocked id."
   }
 

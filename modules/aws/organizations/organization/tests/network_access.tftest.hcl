@@ -267,3 +267,23 @@ run "explicit_root_uses_id_address" {
     error_message = "Explicit roots retain ID-keyed addresses and a validation guard; switching from null requires the documented state move."
   }
 }
+
+run "pilot_and_root_attachments_can_overlap" {
+  command = plan
+  variables {
+    enable_network_access_scp           = true
+    attach_network_access_scp           = true
+    network_access_scp_allowed_vpce_ids = ["vpce-0123456789abcdef0"]
+    network_access_scp_target_ids       = ["ou-abcd-11111111", "r-abcd1234"]
+  }
+  assert {
+    condition = (
+      toset(keys(aws_organizations_policy_attachment.network_access_scp)) == toset(["ou-abcd-11111111", "r-abcd1234"]) &&
+      alltrue([
+        for id, attachment in aws_organizations_policy_attachment.network_access_scp :
+        attachment.target_id == id && attachment.policy_id == output.network_access_scp_id
+      ])
+    )
+    error_message = "Additive rollout must retain the pilot attachment while adding coverage at the root."
+  }
+}

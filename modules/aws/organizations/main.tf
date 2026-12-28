@@ -50,40 +50,42 @@ module "organization" {
 
   for_each = var.organization != null ? { this = var.organization } : {}
 
-  allowed_regions                               = each.value.allowed_regions
-  attach_identity_center_scp                    = each.value.attach_identity_center_scp
-  attach_leave_organization_scp                 = each.value.attach_leave_organization_scp
-  attach_network_access_scp                     = each.value.attach_network_access_scp
-  attach_region_scp                             = each.value.attach_region_scp
-  attach_root_access_key_scp                    = each.value.attach_root_access_key_scp
-  attach_root_actions_scp                       = each.value.attach_root_actions_scp
-  attach_security_services_scp                  = each.value.attach_security_services_scp
-  aws_service_access_principals                 = each.value.aws_service_access_principals
-  enable_identity_center_scp                    = each.value.enable_identity_center_scp
-  enable_leave_organization_scp                 = each.value.enable_leave_organization_scp
-  enable_network_access_scp                     = each.value.enable_network_access_scp
-  enable_organization_backup                    = each.value.enable_organization_backup
-  enable_region_scp                             = each.value.enable_region_scp
-  enable_root_access_key_scp                    = each.value.enable_root_access_key_scp
-  enable_root_actions_scp                       = each.value.enable_root_actions_scp
-  enable_security_services_scp                  = each.value.enable_security_services_scp
-  enabled_features                              = each.value.enabled_features
-  enabled_policy_types                          = each.value.enabled_policy_types
-  feature_set                                   = each.value.feature_set
-  identity_center_scp_description               = each.value.identity_center_scp_description
-  identity_center_scp_name                      = each.value.identity_center_scp_name
-  identity_center_scp_target_ids                = each.value.identity_center_scp_target_ids
-  leave_organization_scp_description            = each.value.leave_organization_scp_description
-  leave_organization_scp_name                   = each.value.leave_organization_scp_name
-  leave_organization_scp_target_ids             = each.value.leave_organization_scp_target_ids
-  network_access_scp_allowed_public_cidrs       = each.value.network_access_scp_allowed_public_cidrs
-  network_access_scp_allowed_vpce_ids           = each.value.network_access_scp_allowed_vpce_ids
-  network_access_scp_attachment_skip_destroy    = each.value.network_access_scp_attachment_skip_destroy
-  network_access_scp_description                = each.value.network_access_scp_description
-  network_access_scp_exempted_role_arns         = each.value.network_access_scp_exempted_role_arns
-  network_access_scp_name                       = each.value.network_access_scp_name
-  network_access_scp_skip_destroy               = each.value.network_access_scp_skip_destroy
-  network_access_scp_target_ids                 = each.value.network_access_scp_target_ids
+  allowed_regions                    = each.value.allowed_regions
+  attach_identity_center_scp         = each.value.attach_identity_center_scp
+  attach_leave_organization_scp      = each.value.attach_leave_organization_scp
+  attach_network_access_scp          = var.attach_network_access_scp != null ? var.attach_network_access_scp : each.value.attach_network_access_scp
+  attach_region_scp                  = each.value.attach_region_scp
+  attach_root_access_key_scp         = each.value.attach_root_access_key_scp
+  attach_root_actions_scp            = each.value.attach_root_actions_scp
+  attach_security_services_scp       = each.value.attach_security_services_scp
+  aws_service_access_principals      = each.value.aws_service_access_principals
+  enable_identity_center_scp         = each.value.enable_identity_center_scp
+  enable_leave_organization_scp      = each.value.enable_leave_organization_scp
+  enable_network_access_scp          = var.enable_network_access_scp != null ? var.enable_network_access_scp : each.value.enable_network_access_scp
+  enable_organization_backup         = each.value.enable_organization_backup
+  enable_region_scp                  = each.value.enable_region_scp
+  enable_root_access_key_scp         = each.value.enable_root_access_key_scp
+  enable_root_actions_scp            = each.value.enable_root_actions_scp
+  enable_security_services_scp       = each.value.enable_security_services_scp
+  enabled_features                   = each.value.enabled_features
+  enabled_policy_types               = each.value.enabled_policy_types
+  feature_set                        = each.value.feature_set
+  identity_center_scp_description    = each.value.identity_center_scp_description
+  identity_center_scp_name           = each.value.identity_center_scp_name
+  identity_center_scp_target_ids     = each.value.identity_center_scp_target_ids
+  leave_organization_scp_description = each.value.leave_organization_scp_description
+  leave_organization_scp_name        = each.value.leave_organization_scp_name
+  leave_organization_scp_target_ids  = each.value.leave_organization_scp_target_ids
+  # Keep independent inputs separate: folding them into the organization object
+  # would make module expansion depend on endpoints that need its organization ID.
+  network_access_scp_allowed_public_cidrs       = var.network_access_scp_allowed_public_cidrs != null ? var.network_access_scp_allowed_public_cidrs : each.value.network_access_scp_allowed_public_cidrs
+  network_access_scp_allowed_vpce_ids           = var.network_access_scp_allowed_vpce_ids != null ? var.network_access_scp_allowed_vpce_ids : each.value.network_access_scp_allowed_vpce_ids
+  network_access_scp_attachment_skip_destroy    = var.network_access_scp_attachment_skip_destroy != null ? var.network_access_scp_attachment_skip_destroy : each.value.network_access_scp_attachment_skip_destroy
+  network_access_scp_description                = var.network_access_scp_description != null ? var.network_access_scp_description : each.value.network_access_scp_description
+  network_access_scp_exempted_role_arns         = var.network_access_scp_exempted_role_arns != null ? var.network_access_scp_exempted_role_arns : each.value.network_access_scp_exempted_role_arns
+  network_access_scp_name                       = var.network_access_scp_name != null ? var.network_access_scp_name : each.value.network_access_scp_name
+  network_access_scp_skip_destroy               = var.network_access_scp_skip_destroy != null ? var.network_access_scp_skip_destroy : each.value.network_access_scp_skip_destroy
+  network_access_scp_target_ids                 = var.network_access_scp_target_ids != null ? var.network_access_scp_target_ids : each.value.network_access_scp_target_ids
   region_scp_description                        = each.value.region_scp_description
   region_scp_exempted_actions                   = each.value.region_scp_exempted_actions
   region_scp_exempted_principal_arns            = each.value.region_scp_exempted_principal_arns

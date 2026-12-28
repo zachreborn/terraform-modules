@@ -236,6 +236,14 @@ are rejected. CIDRs are canonicalized, sorted, and deduplicated. Review the
 **combined** range coverage: rejecting individual `/0` inputs is not proof that
 several broad ranges do not collectively allow the internet.
 
+RFC 1918 private IPv4 and unique-local IPv6 CIDRs wholly inside those private
+blocks are rejected: they cannot identify the public egress used for
+`aws:SourceIp`. Use approved endpoint IDs for private connectivity. The exact
+canonical CIDR must also remain parseable; IPv4-mapped IPv6 inputs that would
+become an IPv4 address with an invalid IPv6 prefix length are rejected.
+These are targeted safety checks, not a complete routing or geolocation
+database. Verify that approved public networks are actually usable egress.
+
 Use your **existing organization module call/state**. Do not add a second call
 that attempts to create or manage the same organization.
 
@@ -274,13 +282,29 @@ attach_network_access_scp     = true
 network_access_scp_target_ids = ["ou-abcd-11111111"]
 ```
 
-After a successful pilot and explicit production approval, select the
-organization root in the **same call**:
+After a successful pilot and explicit production approval, **add the explicit
+root while retaining the pilot target** in the same call:
 
 ```hcl
 attach_network_access_scp     = true
-network_access_scp_target_ids = null
+network_access_scp_target_ids = ["ou-abcd-11111111", "r-abcd1234"]
 ```
+
+Apply that additive plan and verify the root attachment and effective
+enforcement before proceeding. If root attachment fails, the unchanged pilot
+attachment must remain in place. Do not combine pilot removal with the first
+root-attachment attempt.
+
+In a **separate apply**, remove the redundant pilot attachment after verifying
+root coverage:
+
+```hcl
+network_access_scp_target_ids = ["r-abcd1234"]
+```
+
+Keeping this explicit root form avoids an address change. If you later prefer
+`null`, first perform the explicit-root-to-default state move described below;
+review a plan with no root attachment churn before applying.
 
 Both creation and attachment default to `false`. When attachment is enabled,
 `null` targets select the root, `[]` means no attachments, and an explicit list

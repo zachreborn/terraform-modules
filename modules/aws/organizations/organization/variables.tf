@@ -347,9 +347,10 @@ variable "network_access_scp_allowed_public_cidrs" {
   validation {
     condition = alltrue([
       for cidr in var.network_access_scp_allowed_public_cidrs :
-      can(cidrsubnet(cidr, 0, 0)) && can(regex("/[0-9]+$", cidr))
+      can(cidrsubnet(cidr, 0, 0)) && can(regex("/[0-9]+$", cidr)) &&
+      can(cidrsubnet("${cidrhost(cidr, 0)}/${tonumber(split("/", cidr)[1])}", 0, 0))
     ])
-    error_message = "network_access_scp_allowed_public_cidrs must contain valid IPv4 or IPv6 CIDR ranges with an explicit prefix length."
+    error_message = "network_access_scp_allowed_public_cidrs must contain valid IPv4 or IPv6 CIDR ranges with an explicit prefix length that remains valid after canonicalization."
   }
 
   validation {
@@ -358,6 +359,24 @@ variable "network_access_scp_allowed_public_cidrs" {
       try(tonumber(split("/", cidr)[1]) != 0, true)
     ])
     error_message = "network_access_scp_allowed_public_cidrs must not contain unrestricted /0 ranges."
+  }
+
+  validation {
+    condition = alltrue([
+      for cidr in var.network_access_scp_allowed_public_cidrs : !try(
+        can(cidrnetmask(cidr)) ? (
+          (split(".", cidrhost(cidr, 0))[0] == "10" && tonumber(split("/", cidr)[1]) >= 8) ||
+          (split(".", cidrhost(cidr, 0))[0] == "172" && tonumber(split("/", cidr)[1]) >= 12 &&
+          tonumber(split(".", cidrhost(cidr, 0))[1]) >= 16 && tonumber(split(".", cidrhost(cidr, 0))[1]) <= 31) ||
+          (split(".", cidrhost(cidr, 0))[0] == "192" && split(".", cidrhost(cidr, 0))[1] == "168" &&
+          tonumber(split("/", cidr)[1]) >= 16)
+          ) : (
+          tonumber(split("/", cidr)[1]) >= 7 && contains(["fc", "fd"], substr(lower(cidrhost(cidr, 0)), 0, 2))
+        ),
+        false
+      )
+    ])
+    error_message = "Public source CIDRs must not be wholly inside RFC 1918 private IPv4 or unique-local IPv6 networks. For private connectivity, approve exact VPC endpoint IDs instead."
   }
 }
 

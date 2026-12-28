@@ -311,7 +311,16 @@ class OrganizationWrapperTests(unittest.TestCase):
 
     def test_all_network_fields_reach_actual_resources(self):
         """Verify all ten settings affect the composed policy and attachment."""
-        plan = self.plans["wrapper_network_all_fields_are_forwarded"]
+        for run in (
+            "wrapper_network_all_fields_are_forwarded",
+            "wrapper_network_top_level_overrides_are_forwarded",
+        ):
+            with self.subTest(run=run):
+                self.check_wrapper_resource_forwarding(run)
+
+    def check_wrapper_resource_forwarding(self, run):
+        """Inspect each actual resource reached through either input interface."""
+        plan = self.plans[run]
         resources = planned_resources(plan)
         policy = resources[WRAPPER_POLICY_ADDRESS]
         expected = {
@@ -340,6 +349,26 @@ class OrganizationWrapperTests(unittest.TestCase):
         plan = self.plans["wrapper_network_defaults_remain_disabled"]
         resources = planned_resources(plan)
         self.assertNotIn(WRAPPER_POLICY_ADDRESS, resources)
+        self.assertFalse(any(f".{ATTACHMENT_ADDRESS}[" in addr for addr in resources))
+
+    def test_false_retention_overrides_reach_resources(self):
+        """Keep explicit false retention overrides from falling back to true."""
+        resources = planned_resources(
+            self.plans["wrapper_explicit_false_overrides_retention"],
+        )
+        policy = resources[WRAPPER_POLICY_ADDRESS]
+        prefix = 'module.organization["this"]'
+        address = f'{prefix}.{ATTACHMENT_ADDRESS}["222222222222"]'
+        self.assertFalse(policy["skip_destroy"])
+        self.assertFalse(resources[address]["skip_destroy"])
+
+    def test_empty_lists_clear_actual_network_resources(self):
+        """Ensure empty override lists clear exceptions and managed targets."""
+        plan = self.plans["wrapper_empty_lists_clear_nested_configuration"]
+        resources = planned_resources(plan)
+        policy = resources[WRAPPER_POLICY_ADDRESS]
+        output = plan["output_changes"]["organization"]["after"]
+        self.assertEqual(policy["content"], output["network_access_scp_content"])
         self.assertFalse(any(f".{ATTACHMENT_ADDRESS}[" in addr for addr in resources))
 
 

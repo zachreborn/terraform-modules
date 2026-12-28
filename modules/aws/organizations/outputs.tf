@@ -2,6 +2,11 @@
 # Organization
 ############################################################
 
+output "organization_id" {
+  description = "Narrow organization ID output, or null when unmanaged. Use for resources that feed independent network-policy inputs; the aggregate organization output includes network-dependent results."
+  value       = try(module.organization["this"].id, null)
+}
+
 output "organization" {
   description = "Full set of organization submodule outputs (id, arn, roots, master_account_id, SCP ids/arns, etc.), or null when var.organization was not set."
   value       = try(module.organization["this"], null)
