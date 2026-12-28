@@ -254,22 +254,6 @@ jobs:
           python3 .github/scripts/run_opentofu_tests.py --module "${MODULE}"
           echo "::endgroup::"
 
-      - name: Verify Scheduler computed-role evidence
-        if: ${{ matrix.module == 'modules/aws/eventbridge_scheduler' }}
-        run: |
-          set -euo pipefail
-          # Engine JSON is isolated from supervisor telemetry. Both statuses
-          # propagate normally; this repeats only the focused two-run fixture.
-          python3 .github/scripts/resource_telemetry.py --phase test -- \
-            tofu -chdir=modules/aws/eventbridge_scheduler test -no-color \
-              -filter=tests/computed_external_role.tftest.hcl -verbose \
-              "-json-into=${RUNNER_TEMP}/scheduler-computed-role.jsonl"
-          python3 .github/scripts/check_scheduler_role_evidence.py \
-            "${RUNNER_TEMP}/scheduler-computed-role.jsonl"
-          python3 .github/scripts/resource_telemetry.py --phase test -- \
-            python3 .github/scripts/check_scheduler_deferred_roles.py \
-              --module modules/aws/eventbridge_scheduler
-
   test_opentofu:
     name: Test OpenTofu
     # Aggregates every upstream job into a single check named "Test OpenTofu" so

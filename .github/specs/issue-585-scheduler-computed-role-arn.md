@@ -24,11 +24,9 @@ migration, release publication, or changes to the existing pull request.
 ## 3. Affected module path(s)
 - `modules/aws/eventbridge_scheduler/`: production inputs, role-selection branches,
   output descriptions, examples, and focused native tests.
-- `tests/fixtures/computed_external_role/` beneath the module: test-only fixture.
-- `.github/scripts/check_scheduler_role_evidence.py` and its unit tests: focused
-  evidence checks not expressible as native plan assertions.
-- `.github/workflows/test.yml`: execute that checker in the Scheduler matrix job.
-The shared IAM role/policy modules remain unchanged.
+The shared IAM role/policy modules and general test infrastructure remain
+unchanged. No Scheduler-specific Python scripts, provider-mirror/cache harness,
+or dedicated computed/deferred-role fixtures are included.
 
 ## 4. Proposed design
 ### Inputs and diagnostics
@@ -87,30 +85,20 @@ external callers. Assert all five counts in both modes and retain exact role
 pass-through and created-only output checks.
 Keep instance-count assertions in a plan run and mock-derived identity assertions
 in a separate apply run so the same tests work with Terraform mock timing.
-The deferred-role fixture additionally proves that an unknown external identity
-resolving to null and an internal-mode identity resolving to a non-null ARN are
-both rejected at apply after independently successful plans. Run its negative
-cases through `check_scheduler_deferred_roles.py`, verifying exact apply-time
-diagnostics and rejecting unrelated errors; do not rely on child-resource
-`expect_failures` references that the native framework cannot address.
 
-Use an unmocked built-in `terraform_data.output` for the computed external ARN,
-with AWS mocked and real module composition. A fresh plan must independently
-pass before one offline apply resolves the identity. Native assertions check
-known ownership/null outputs and resolved public role wiring. A small JSON
-checker verifies explicit unknown metadata for the built-in output, actual
-schedule target, and public role output, plus the initial/applied address
-inventory and resolved private target wiring. Missing evidence fails closed.
-Unit-test false positives; run the checker automatically in the Scheduler matrix
-job under existing supervision, preserving engine and checker failures.
+At the explicit request of the maintainer, remove the custom Python evidence
+checkers, their unit tests, and the dedicated computed/deferred-role fixture
+suites. Do not add a replacement harness in this change. The retained native
+tests use mock providers to check local configuration logic and value wiring;
+they do not establish that AWS accepts the permissions or executes the schedule.
+There is no longer an automated genuinely-unknown identity or deferred-invalid
+apply regression in this pull request.
 
-Do not add source-text diagnostic parsing, a broad evidence framework, or a
-repeated plan/apply mode matrix. Keep test files within the negative-case budget.
-Prove sensitivity by restoring the original count decision in an isolated copy;
-that computed fixture must then fail at the five counts. Do not commit that copy.
-Validate native/supervised suites, formatting, generated documentation, applicable
-Python checks, Checkov, a mocking-capable Terraform, minimum production floors,
-and the reported toolchain when available. Disclose version/tooling limitations.
+Keep existing native test assertions and the focused ownership cases. Validate
+the native/supervised suite, formatting, generated documentation, and applicable
+security checks. Live AWS acceptance and the full tool/provider compatibility
+matrix remain unverified; no sandbox deployment or cloud credentials are
+authorized by this specification.
 
 ## 9. Open questions
 None for ownership. The generated-trust discrepancy is explicitly separate work,
@@ -123,7 +111,8 @@ not an unresolved choice in this design.
 - Clear diagnostics for contradictory inputs; no silent ownership switch.
 - Existing addresses, permissions, settings, defaults, outputs, and applicable
   assertions remain intact.
-- Focused regression evidence runs automatically and rejects missing evidence.
+- Retained native tests check configuration logic only; AWS acceptance and the
+  removed unknown/deferred fixture coverage are not claimed as verified.
 - Handwritten/generated documentation and the major-release upgrade note match
   the implemented contract. No live infrastructure or state is changed.
 
