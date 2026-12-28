@@ -55,8 +55,11 @@ def denied_by_network_statement(policy, context):
 
 
 class NetworkAccessTests(unittest.TestCase):
+    """Check child-resource wiring and network conditions using mocked plans."""
+
     @classmethod
     def setUpClass(cls):
+        """Collect verbose plans from the native plan-only test suite."""
         result = subprocess.run(
             [
                 "tofu",
@@ -81,6 +84,7 @@ class NetworkAccessTests(unittest.TestCase):
                 cls.plans[event["@testrun"]] = event["test_plan"]
 
     def resource(self, run, address=POLICY_ADDRESS):
+        """Return the planned attributes of an expected child resource."""
         changes = self.plans[run]["resource_changes"]
         for change in changes:
             if change["address"] == address:
@@ -88,9 +92,11 @@ class NetworkAccessTests(unittest.TestCase):
         raise LookupError(f"Missing expected mocked resource: {address}")
 
     def policy(self, run):
+        """Decode the policy content passed to the actual child resource."""
         return json.loads(self.resource(run)["content"])
 
     def test_default_child_wiring(self):
+        """Verify default metadata, tags, retention, and policy-content wiring."""
         run = "public_only_policy_is_created_unattached"
         resource = self.resource(run)
         self.assertEqual(resource["name"], "DenyAccessOutsideApprovedNetworks")
@@ -109,6 +115,7 @@ class NetworkAccessTests(unittest.TestCase):
         self.assertEqual(resource["content"], output["after"])
 
     def test_custom_metadata_and_retention_reach_child(self):
+        """Verify caller overrides reach the child policy without substitution."""
         resource = self.resource("attachment_retention_is_explicit")
         self.assertEqual(resource["name"], "ReviewedNetworkPerimeter")
         self.assertEqual(
@@ -123,6 +130,7 @@ class NetworkAccessTests(unittest.TestCase):
         )
 
     def test_public_source_truth_table(self):
+        """Check public sources, missing context, and AWS service exceptions."""
         policy = self.policy("public_only_policy_is_created_unattached")
         cases = [
             ({"aws:SourceIp": "203.0.113.42"}, False),
@@ -147,6 +155,7 @@ class NetworkAccessTests(unittest.TestCase):
                 self.assertEqual(denied_by_network_statement(policy, context), expected)
 
     def test_dual_path_and_exact_exception_truth_table(self):
+        """Check alternative network paths and exact, rather than prefix, roles."""
         policy = self.policy("dual_path_and_exact_role_exceptions_share_one_condition")
         cases = [
             ({"aws:SourceIp": "203.0.113.42"}, False),
@@ -184,6 +193,7 @@ class NetworkAccessTests(unittest.TestCase):
                 self.assertEqual(denied_by_network_statement(policy, context), expected)
 
     def test_private_only_fails_closed_for_public_and_missing_context(self):
+        """Reject public or missing context when only endpoints are approved."""
         policy = self.policy("private_only_policy_has_no_public_exception")
         endpoint = {"aws:SourceVpce": "vpce-0123456789abcdef0"}
         public_source = {"aws:SourceIp": "************"}
@@ -192,6 +202,7 @@ class NetworkAccessTests(unittest.TestCase):
         self.assertTrue(denied_by_network_statement(policy, {}))
 
     def test_all_covered_identity_types_share_perimeter(self):
+        """Keep root, users, workforce sessions, and ordinary roles covered."""
         policy = self.policy("dual_path_and_exact_role_exceptions_share_one_condition")
         principals = [
             "arn:aws:iam::123456789012:root",
@@ -209,6 +220,7 @@ class NetworkAccessTests(unittest.TestCase):
                 self.assertTrue(denied_by_network_statement(policy, context))
 
     def test_requested_region_does_not_bypass_network(self):
+        """Ensure a United States endpoint Region cannot bypass network checks."""
         policy = self.policy("dual_path_and_exact_role_exceptions_share_one_condition")
         for region in ("us-east-1", "us-west-2", "eu-west-1"):
             with self.subTest(region=region):
