@@ -187,6 +187,241 @@ To create the policy without enforcing it, set `attach_region_scp = false`. To
 leave the feature off entirely (default), omit `enable_region_scp` or set it to
 `false`.
 
+### Network Access Service Control Policy
+
+This opt-in guardrail creates `DenyAccessOutsideApprovedNetworks`. It denies
+covered requests from member-account identities unless they originate through
+an approved public network or an explicitly approved virtual private cloud
+(VPC) endpoint. It applies to Identity Center roles, other assumed roles, IAM
+users, and member-account root-user actions that are subject to service control
+policies (SCPs).
+
+**This is not a country-based authentication blocker.** SCPs have no country
+condition key. `aws:RequestedRegion` selects an AWS endpoint Region, not the
+caller's location; the separate Region restriction above does not block foreign
+users accessing United States Regions. This policy restricts covered AWS
+requests, not the initial identity-provider login.
+
+For United States-only workforce access, combine:
+
+1. An identity-provider policy blocking all countries except the United States,
+   including unknown/unmapped locations, across every workforce AWS sign-in
+   path. With Microsoft Entra ID, block all locations except a named United
+   States location; do not include unknown countries in the allowed location.
+   Verify licensing, phishing-resistant multifactor authentication, and session
+   refresh/revocation behavior. Conditional Access is evaluated after the first
+   authentication factor; do not describe it as blocking password submission.
+2. This SCP restricting subsequent covered requests to approved United
+   States-based corporate egress ranges or private endpoints. This is narrower
+   than allowing every United States internet address. The module cannot verify
+   a range's ownership or geography: callers must review those independently.
+3. Geographic and device checks at your remote-access gateway **before**
+   tunneling. A person abroad can otherwise appear to originate from an approved
+   United States proxy, VPN, or endpoint. Network geolocation does not establish
+   physical presence. Explicitly decide how United States territories are treated.
+
+If users must connect from **any** United States network, enforce country rules
+in the identity layer. Do not try to embed a full country IP database in an SCP:
+the mapping changes, can be inaccurate, and does not fit this compact guardrail.
+
+#### Prerequisites and examples
+
+The module requires OpenTofu/Terraform `>= 1.9.0` for cross-variable validation
+and AWS provider `>= 6.0.0` (the repository baseline). The organization must use
+`feature_set = "ALL"` with `SERVICE_CONTROL_POLICY` enabled, even in
+creation-only mode. At least one public address range or private endpoint must
+be approved. Public inputs use explicit IPv4/IPv6 classless inter-domain routing
+(CIDR) notation; `/0` ranges, malformed endpoints, and wildcard role exceptions
+are rejected. CIDRs are canonicalized, sorted, and deduplicated. Review the
+**combined** range coverage: rejecting individual `/0` inputs is not proof that
+several broad ranges do not collectively allow the internet.
+
+Use your **existing organization module call/state**. Do not add a second call
+that attempts to create or manage the same organization.
+
+Start with policy creation only:
+
+```hcl
+module "organization" {
+  source = "github.com/zachreborn/terraform-modules//modules/aws/organizations/organization"
+
+  feature_set          = "ALL"
+  enabled_policy_types = ["SERVICE_CONTROL_POLICY"]
+
+  enable_network_access_scp = true
+  attach_network_access_scp = false
+
+  # Documentation-only ranges: replace with verified corporate egress.
+  network_access_scp_allowed_public_cidrs = [
+    "***********/24",
+    "2001:db8:1234::/48",
+  ]
+
+  # Optional alternative private path; replace with a verified endpoint.
+  network_access_scp_allowed_vpce_ids = ["vpce-0123456789abcdef0"]
+
+  tags = {
+    Team = "Security"
+  }
+}
+```
+
+After reviewing `network_access_scp_content`, change these arguments in the
+**same call** for a sandbox pilot:
+
+```hcl
+attach_network_access_scp     = true
+network_access_scp_target_ids = ["ou-abcd-11111111"]
+```
+
+After a successful pilot and explicit production approval, select the
+organization root in the **same call**:
+
+```hcl
+attach_network_access_scp     = true
+network_access_scp_target_ids = null
+```
+
+Both creation and attachment default to `false`. When attachment is enabled,
+`null` targets select the root, `[]` means no attachments, and an explicit list
+selects roots, organizational units, or accounts; duplicates are ignored.
+Explicit target IDs must be known at plan time. No live attachment should be
+performed until network owners, pilot targets, workload dependencies, the
+identity source, and emergency operators have been confirmed.
+
+Outputs include the policy identifier, Amazon Resource Name (ARN), compact
+document, and sorted managed attachment targets. Disabled policy outputs are
+`null`, and disabled attachment targets are empty.
+
+#### Enforcement and exceptions
+
+The statement uses `Action = "*"` and `Resource = "*"` with no blanket
+Security Token Service (`sts:*`) or global-service exclusions. Its conditions
+are AND-ed: the deny matches when neither an approved public address nor an
+approved endpoint matches. Negated `IfExists` operators make missing network
+keys match the deny rather than silently bypass it.
+
+- Public-only configuration: listed public IPv4/IPv6 sources are outside this
+  deny; unlisted sources, private endpoints, and missing context are denied.
+- Private-only configuration: only listed endpoints are outside this deny;
+  public requests and missing context are denied.
+- Combined configuration: either approved path avoids this deny. An unapproved
+  endpoint alone is not trusted. No private address ranges or organization-wide
+  endpoint exemptions are assumed.
+- Neither network configured: enabling the feature fails validation.
+- A missing `aws:PrincipalArn` does not bypass an exact-role condition.
+- Being outside this deny **does not grant access**; normal identity,
+  resource, and other organization policies still apply.
+
+Direct AWS service principals and forwarded service requests are excluded using
+`aws:PrincipalIsAWSService` and `aws:ViaAWSService`. These compatibility
+exceptions do not prove the original caller's country. Ordinary workload
+service-role sessions are **not** automatically excluded. Test CloudFormation,
+Lambda, CloudShell, hosted runners, presigned access, and representative
+service-to-service flows before enforcing broadly. Do not add blanket role
+exceptions to mask a failed integration test.
+
+`network_access_scp_exempted_role_arns` accepts exact IAM role ARNs, including
+paths, with **no exceptions by default**. Root, users, role-session ARNs, and
+wildcards are rejected. Every added role weakens the perimeter: separately
+control its trust, `sts:AssumeRole`, `iam:PassRole`, and modification permissions,
+and alert on its use. Prefer redundant approved networks and management-account
+recovery over standing workforce bypass roles.
+
+SCPs do not cover management-account principals or service-linked roles, and do
+not comprehensively control external principals directly accessing resources
+through resource policies. Protect those paths separately. Existing credentials
+remain usable only within their effective permissions: subsequent covered
+requests outside the approved networks are denied, but credentials are not
+revoked and this is not a universal session-termination control. Application or
+customer logins are outside this workforce guardrail.
+
+#### Separate sign-in controls
+
+For Identity Center, evaluate its [native instance network
+controls](https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_UpdateInstance.html)
+and [private connectivity](https://docs.aws.amazon.com/singlesignon/latest/userguide/vpc-interface-endpoints.html).
+They can require private endpoints, restrict source networks, and define public
+IP exceptions. These controls are separate from this SCP; this module does not
+configure them or your identity provider.
+
+For direct IAM/root and other federation paths, AWS Sign-In documents
+[resource-based policies and resource control
+policies](https://docs.aws.amazon.com/signin/latest/userguide/console-access-control.html).
+These require explicit console authorization enablement and cover
+`signin:Authenticate`, `signin:AuthorizeOAuth2Access`, and
+`signin:CreateOAuth2Token` across pre/post-authentication phases.
+**AWS warns that network-based AWS Sign-In policies are incompatible with
+Identity Center portal console access.** Do not enable them as a generic
+companion; design and sandbox-test the actual access path first.
+Protect management-account access independently.
+
+#### Validation, staged rollout, and recovery
+
+Initialize without a backend and run all native tests through the repository's
+supervisor. Install its hash-locked requirements in a virtual environment first,
+as described in `AGENTS.md`. Then run from the repository root:
+
+```fish
+tofu -chdir=modules/aws/organizations/organization init -backend=false
+tofu -chdir=modules/aws/organizations/organization validate
+python3 .github/scripts/run_opentofu_tests.py --module modules/aws/organizations/organization
+python3 modules/aws/organizations/organization/tests/test_network_access.py
+tofu fmt -check -diff -recursive
+```
+
+Native tests check rendering, validation failures, creation-only behavior,
+attachment selection, and outputs. The supplementary standard-library Python
+suite inspects the **actual child-resource plans**, including metadata, tags,
+retention, and policy content, and evaluates the four emitted condition
+operators against a bounded truth table. It is run separately; native test
+discovery does not execute Python. Neither suite is a full AWS authorization
+simulator or proof of live country enforcement. Both use only mocked, plan-only
+resources and need no cloud credentials after provider installation.
+
+SCPs have **no report-only mode**. Review existing access logs, create the policy
+unattached, then progress through sandbox, limited production organizational
+units, and an explicitly approved root attachment. Keep the existing allow
+policies, including `FullAWSAccess` where used, and check attachment capacity.
+Root attachment covers descendant and future member accounts, not the
+management account.
+
+Before each stage, maintain two independent approved access paths and test an
+authorized management-account operator's ability to detach this specific
+policy. In a separately authorized sandbox, verify:
+
+1. Approved and denied IPv4/IPv6 sources, approved/unapproved endpoints, missing
+   context, and alternate regional endpoints.
+2. Identity Center sessions, alternate federation/role chaining, existing
+   sessions after a network change, and representative workload integrations.
+3. Actual sign-in rejection in the identity layer, separately from denied AWS
+   requests. Do not use `sts:GetCallerIdentity` to prove denial: it does not
+   require permissions.
+4. Recovery, policy-change alerts, denied-request/sign-in monitoring, and alerts
+   for exception use, using your existing logging systems.
+
+For rollback, set `attach_network_access_scp = false` while leaving creation
+enabled, or have the authorized management-account operator detach **only this
+policy** and reconcile configuration afterward. Never disable the entire SCP
+policy type. A centralized `sts:AssumeRoot` session is **not** exempted from
+this network policy.
+
+`network_access_scp_skip_destroy` retains the policy only, not its attachments.
+The separate `network_access_scp_attachment_skip_destroy` is an advanced
+provider option: if true, removed attachments remain enforced outside state,
+`attach_network_access_scp = false` no longer guarantees detachment, and policy
+deletion can fail. Leave it false for ordinary managed rollback. Neither option
+prevents updates. Inventory any retained objects before re-enabling management.
+
+References: [AWS global condition
+keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html),
+[condition
+operators](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_condition_operators.html),
+[SCP effects and
+exclusions](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html),
+and [Microsoft Entra location
+conditions](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-assignment-network).
+
 ### Deny Leave Organization Service Control Policy
 
 By default this module creates and attaches a Service Control Policy (SCP) to the
@@ -335,11 +570,13 @@ the rollout guidance for the Region-restriction SCP above.
 
 **SCPs never apply to the organization management account**, regardless of
 which targets they're attached to. This is an AWS platform guarantee, not
-something this module controls, so the management account's root user and IAM
-principals always retain full access as a last resort.
+something this module controls. Management-account operators still require
+their own identity permissions and must satisfy any separate sign-in controls.
+The following centralized-root exception applies only to the Deny Root User
+Actions policy; it does not bypass the Network Access policy above.
 
-If any SCP created by this module (this one or another) is blocking a
-legitimate action in a **member** account and you need immediate relief:
+If the Deny Root User Actions policy is blocking a legitimate action in a
+**member** account and you need immediate relief:
 
 1. **Centralized root access (fastest, no drift).** The Deny Root User Actions
    SCP's condition exempts `aws:AssumedRoot`, so task-scoped root sessions
@@ -364,21 +601,21 @@ legitimate action in a **member** account and you need immediate relief:
 
 ### SCP Quota Considerations
 
-AWS Organizations limits each root, OU, or account to **5 directly attached
-SCPs**, and the always-present AWS-managed `FullAWSAccess` policy counts
-toward that total -- this quota is a hard limit that requires a Service Quotas
-increase to raise. With this module's defaults, the organization root already
-has 4 of 5 slots used: `FullAWSAccess` plus the three opt-out SCPs
-(`identity_center_scp`, `leave_organization_scp`, `root_access_key_scp`).
-Enabling exactly one of the opt-in SCPs (`region_scp`, `security_services_scp`,
-or `root_actions_scp`) against the same target fills the last slot; enabling
-more than one of them against the same target exceeds the quota and the
-attachment fails.
+Check the current [AWS Organizations
+quotas](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_reference_limits.html)
+before attaching another policy. AWS currently documents **10 directly attached
+SCPs** per root, organizational unit, or account, and a maximum SCP document size
+of **10,240 characters**. The network policy validates its compact document size
+before creation. Existing attachments outside this module also consume capacity.
 
-If you need more than one opt-in SCP alongside the defaults, attach some of
-them to specific OUs or accounts instead of the organization root using each
-SCP's `*_scp_target_ids` input -- SCPs attached at different levels of the
-hierarchy don't share the same 5-policy budget.
+The AWS-managed `FullAWSAccess` policy counts when attached; preserve it or the
+equivalent allow policy your organization intentionally uses. With the standard
+allow policy and this module's three default deny policies, four slots are used.
+All four optional deny policies (Region, security services, root actions, and
+network access) together consume another four when attached at the same level.
+Inherited policies do not consume a descendant's direct-attachment budget.
+Use each policy's target input to stage enforcement at the appropriate level,
+not to evade a parent deny.
 
 ### Centralized Security Services
 
@@ -407,14 +644,14 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 
 | Name | Version |
 | ---- | ------- |
-| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.0.0 |
-| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 5.78.0 |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.0.0 |
 
 ## Providers
 
 | Name | Version |
 | ---- | ------- |
-| <a name="provider_aws"></a> [aws](#provider\_aws) | >= 5.78.0 |
+| <a name="provider_aws"></a> [aws](#provider\_aws) | 6.75.0 |
 
 ## Modules
 
@@ -424,6 +661,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | <a name="module_centralized_root"></a> [centralized\_root](#module\_centralized\_root) | ../../iam/organizations_features | n/a |
 | <a name="module_identity_center_scp"></a> [identity\_center\_scp](#module\_identity\_center\_scp) | ../policy | n/a |
 | <a name="module_leave_organization_scp"></a> [leave\_organization\_scp](#module\_leave\_organization\_scp) | ../policy | n/a |
+| <a name="module_network_access_scp"></a> [network\_access\_scp](#module\_network\_access\_scp) | ../policy | n/a |
 | <a name="module_region_scp"></a> [region\_scp](#module\_region\_scp) | ../policy | n/a |
 | <a name="module_root_access_key_scp"></a> [root\_access\_key\_scp](#module\_root\_access\_key\_scp) | ../policy | n/a |
 | <a name="module_root_actions_scp"></a> [root\_actions\_scp](#module\_root\_actions\_scp) | ../policy | n/a |
@@ -436,6 +674,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | [aws_organizations_organization.org](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/organizations_organization) | resource |
 | [aws_organizations_policy_attachment.identity_center_scp](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/organizations_policy_attachment) | resource |
 | [aws_organizations_policy_attachment.leave_organization_scp](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/organizations_policy_attachment) | resource |
+| [aws_organizations_policy_attachment.network_access_scp](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/organizations_policy_attachment) | resource |
 | [aws_organizations_policy_attachment.region_scp](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/organizations_policy_attachment) | resource |
 | [aws_organizations_policy_attachment.root_access_key_scp](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/organizations_policy_attachment) | resource |
 | [aws_organizations_policy_attachment.root_actions_scp](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/organizations_policy_attachment) | resource |
@@ -448,6 +687,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | <a name="input_allowed_regions"></a> [allowed\_regions](#input\_allowed\_regions) | (Required when enable\_region\_scp is true) List of AWS Regions where regional service actions remain allowed (e.g. ["us-east-1", "us-west-2"]). Used as the aws:RequestedRegion StringNotEquals value in the Region-deny SCP. Consider including us-east-1 because some global features route through it. Ignored when enable\_region\_scp is false. | `list(string)` | `[]` | no |
 | <a name="input_attach_identity_center_scp"></a> [attach\_identity\_center\_scp](#input\_attach\_identity\_center\_scp) | (Optional) If true, attaches the Identity Center deny SCP to the targets in identity\_center\_scp\_target\_ids (defaulting to the organization root). When false, the policy is created but not attached. Defaults to true. | `bool` | `true` | no |
 | <a name="input_attach_leave_organization_scp"></a> [attach\_leave\_organization\_scp](#input\_attach\_leave\_organization\_scp) | (Optional) If true, attaches the Deny Leave Organization SCP to the targets in leave\_organization\_scp\_target\_ids (defaulting to the organization root). When false, the policy is created but not attached. Defaults to true. | `bool` | `true` | no |
+| <a name="input_attach_network_access_scp"></a> [attach\_network\_access\_scp](#input\_attach\_network\_access\_scp) | (Optional) Explicitly opts into enforcement. Requires enable\_network\_access\_scp. Null targets select the organization root; supply pilot OU/account IDs first. Defaults to false, unlike the older SCP attachment toggles. | `bool` | `false` | no |
 | <a name="input_attach_region_scp"></a> [attach\_region\_scp](#input\_attach\_region\_scp) | (Optional) If true, attaches the Region-deny SCP to the targets in region\_scp\_target\_ids (defaulting to the organization root). When false, the policy is created but not attached. Defaults to true. | `bool` | `true` | no |
 | <a name="input_attach_root_access_key_scp"></a> [attach\_root\_access\_key\_scp](#input\_attach\_root\_access\_key\_scp) | (Optional) If true, attaches the Deny Root Access Key Creation SCP to the targets in root\_access\_key\_scp\_target\_ids (defaulting to the organization root). When false, the policy is created but not attached. Defaults to true. | `bool` | `true` | no |
 | <a name="input_attach_root_actions_scp"></a> [attach\_root\_actions\_scp](#input\_attach\_root\_actions\_scp) | (Optional) If true, attaches the Deny Root User Actions SCP to the targets in root\_actions\_scp\_target\_ids (defaulting to the organization root). When false, the policy is created but not attached. Defaults to true. | `bool` | `true` | no |
@@ -455,6 +695,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | <a name="input_aws_service_access_principals"></a> [aws\_service\_access\_principals](#input\_aws\_service\_access\_principals) | (Optional) List of AWS service principal names for which you want to enable trusted access (integration) with your organization. This is typically in the form of a URL, such as service-abbreviation.amazonaws.com. Organization must have feature\_set set to ALL. The default list enables the centralized security services this module library integrates with (Security Hub, GuardDuty, Config, IAM Access Analyzer, and Inspector) so that their delegated-administrator modules do not create trusted-access drift. Note: once a service has a registered delegated administrator, removing its principal from this list will fail until the delegated administrator is deregistered. For additional information, see the AWS Organizations User Guide. | `list(string)` | <pre>[<br/>  "access-analyzer.amazonaws.com",<br/>  "account.amazonaws.com",<br/>  "aws-artifact-account-sync.amazonaws.com",<br/>  "backup.amazonaws.com",<br/>  "cloudtrail.amazonaws.com",<br/>  "config.amazonaws.com",<br/>  "guardduty.amazonaws.com",<br/>  "health.amazonaws.com",<br/>  "inspector2.amazonaws.com",<br/>  "securityhub.amazonaws.com",<br/>  "sso.amazonaws.com"<br/>]</pre> | no |
 | <a name="input_enable_identity_center_scp"></a> [enable\_identity\_center\_scp](#input\_enable\_identity\_center\_scp) | (Optional) If true, creates a Service Control Policy (SCP) which denies sso:CreateInstance organization-wide so member accounts cannot create account-level IAM Identity Center instances. Defaults to true. Requires SERVICE\_CONTROL\_POLICY in enabled\_policy\_types. | `bool` | `true` | no |
 | <a name="input_enable_leave_organization_scp"></a> [enable\_leave\_organization\_scp](#input\_enable\_leave\_organization\_scp) | (Optional) If true, creates a Service Control Policy (SCP) which denies organizations:LeaveOrganization organization-wide so member accounts cannot remove themselves from the organization. Defaults to true. Requires SERVICE\_CONTROL\_POLICY in enabled\_policy\_types. | `bool` | `true` | no |
+| <a name="input_enable_network_access_scp"></a> [enable\_network\_access\_scp](#input\_enable\_network\_access\_scp) | (Optional) Creates a policy denying covered member-account requests outside approved networks, not a country-based authentication blocker. Requires ALL features, SERVICE\_CONTROL\_POLICY, and at least one approved public CIDR or private endpoint. Opt-in; creation alone does not attach it. | `bool` | `false` | no |
 | <a name="input_enable_organization_backup"></a> [enable\_organization\_backup](#input\_enable\_organization\_backup) | (Optional) If true, enables the organization backup policy. Defaults to false. | `bool` | `false` | no |
 | <a name="input_enable_region_scp"></a> [enable\_region\_scp](#input\_enable\_region\_scp) | (Optional) If true, creates a Service Control Policy (SCP) which denies regional AWS service actions outside the Regions listed in allowed\_regions (global/non-regional services are exempted via NotAction). Opt-in: defaults to false so existing callers see no change until they enable it. Requires SERVICE\_CONTROL\_POLICY in enabled\_policy\_types. | `bool` | `false` | no |
 | <a name="input_enable_root_access_key_scp"></a> [enable\_root\_access\_key\_scp](#input\_enable\_root\_access\_key\_scp) | (Optional) If true, creates a Service Control Policy (SCP) which denies iam:CreateAccessKey for the account root user organization-wide, preventing creation of long-lived root user access keys in member accounts. Defaults to true. Requires SERVICE\_CONTROL\_POLICY in enabled\_policy\_types. | `bool` | `true` | no |
@@ -469,6 +710,14 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | <a name="input_leave_organization_scp_description"></a> [leave\_organization\_scp\_description](#input\_leave\_organization\_scp\_description) | (Optional) Description of the Deny Leave Organization SCP. | `string` | `"Denies organizations:LeaveOrganization org-wide so member accounts cannot remove themselves from the organization."` | no |
 | <a name="input_leave_organization_scp_name"></a> [leave\_organization\_scp\_name](#input\_leave\_organization\_scp\_name) | (Optional) Name of the Deny Leave Organization SCP. Used as the name of the aws\_organizations\_policy created via the policy module. | `string` | `"DenyLeaveOrganization"` | no |
 | <a name="input_leave_organization_scp_target_ids"></a> [leave\_organization\_scp\_target\_ids](#input\_leave\_organization\_scp\_target\_ids) | (Optional) List of organization root, OU, or account IDs to attach the Deny Leave Organization SCP to. When null and attach\_leave\_organization\_scp is true, the SCP is attached to the organization root. Defaults to null. | `list(string)` | `null` | no |
+| <a name="input_network_access_scp_allowed_public_cidrs"></a> [network\_access\_scp\_allowed\_public\_cidrs](#input\_network\_access\_scp\_allowed\_public\_cidrs) | (Optional) Approved corporate public IPv4/IPv6 CIDR ranges. Both families are supported; unlisted sources are denied. CIDRs are canonicalized and deduplicated. No default addresses, no /0 ranges, and no country-database expansion. Callers must verify ownership, geography, and the combined scope of the ranges. | `list(string)` | `[]` | no |
+| <a name="input_network_access_scp_allowed_vpce_ids"></a> [network\_access\_scp\_allowed\_vpce\_ids](#input\_network\_access\_scp\_allowed\_vpce\_ids) | (Optional) Exact approved VPC endpoint IDs. An approved endpoint is an alternative to an approved public source IP; other endpoints and missing context are denied. Protect endpoint/network access separately. Empty means no private-path exception. | `list(string)` | `[]` | no |
+| <a name="input_network_access_scp_attachment_skip_destroy"></a> [network\_access\_scp\_attachment\_skip\_destroy](#input\_network\_access\_scp\_attachment\_skip\_destroy) | (Optional) Retain attachments when removed from state/configuration. WARNING: retained attachments keep enforcing the policy even when attach\_network\_access\_scp becomes false, and can prevent policy deletion. Leave false for normal managed rollback. | `bool` | `false` | no |
+| <a name="input_network_access_scp_description"></a> [network\_access\_scp\_description](#input\_network\_access\_scp\_description) | (Optional) Description of the network access SCP. | `string` | `"Denies covered member-account requests outside approved public networks or private endpoints; not a country-based sign-in restriction."` | no |
+| <a name="input_network_access_scp_exempted_role_arns"></a> [network\_access\_scp\_exempted\_role\_arns](#input\_network\_access\_scp\_exempted\_role\_arns) | (Optional) Exact IAM role ARNs exempt from this deny, including any path. Defaults to none. Wildcards, users, root, and assumed-role session ARNs are rejected. Exceptions reduce coverage; restrict role trust, assumption, passing, and modification separately. | `list(string)` | `[]` | no |
+| <a name="input_network_access_scp_name"></a> [network\_access\_scp\_name](#input\_network\_access\_scp\_name) | (Optional) Name of the network access SCP. | `string` | `"DenyAccessOutsideApprovedNetworks"` | no |
+| <a name="input_network_access_scp_skip_destroy"></a> [network\_access\_scp\_skip\_destroy](#input\_network\_access\_scp\_skip\_destroy) | (Optional) Retain the policy when removed from state/configuration. This does not retain its attachments; attachment retention is controlled separately. Does not prevent policy updates. | `bool` | `false` | no |
+| <a name="input_network_access_scp_target_ids"></a> [network\_access\_scp\_target\_ids](#input\_network\_access\_scp\_target\_ids) | (Optional) Organization root, OU, or account IDs. With creation and attachment enabled, null selects the root, [] attaches nowhere, and an explicit list selects pilot targets. Duplicates are ignored. Explicit IDs must be known at plan time. | `list(string)` | `null` | no |
 | <a name="input_region_scp_description"></a> [region\_scp\_description](#input\_region\_scp\_description) | (Optional) Description of the Region-deny SCP. | `string` | `"Denies regional AWS service actions outside the approved Regions in var.allowed_regions, exempting global services."` | no |
 | <a name="input_region_scp_exempted_actions"></a> [region\_scp\_exempted\_actions](#input\_region\_scp\_exempted\_actions) | (Optional) Additional actions merged into the built-in global-service NotAction list, for callers who depend on global services not covered out of the box (e.g. ["pricingplanmanager:*"]). Defaults to []. | `list(string)` | `[]` | no |
 | <a name="input_region_scp_exempted_principal_arns"></a> [region\_scp\_exempted\_principal\_arns](#input\_region\_scp\_exempted\_principal\_arns) | (Optional) List of IAM principal ARNs (wildcards allowed, e.g. arn:aws:iam::*:role/BreakGlassRole) excluded from the Region deny via an ArnNotLike condition on aws:PrincipalARN, so break-glass / execution roles are not locked out. When empty, no ArnNotLike condition is added. Defaults to []. | `list(string)` | `[]` | no |
@@ -503,6 +752,10 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 | <a name="output_master_account_arn"></a> [master\_account\_arn](#output\_master\_account\_arn) | ARN of the master account |
 | <a name="output_master_account_email"></a> [master\_account\_email](#output\_master\_account\_email) | Email address of the master account |
 | <a name="output_master_account_id"></a> [master\_account\_id](#output\_master\_account\_id) | ID of the master account |
+| <a name="output_network_access_scp_arn"></a> [network\_access\_scp\_arn](#output\_network\_access\_scp\_arn) | ARN of the network access SCP, or null when disabled. |
+| <a name="output_network_access_scp_attachment_target_ids"></a> [network\_access\_scp\_attachment\_target\_ids](#output\_network\_access\_scp\_attachment\_target\_ids) | Sorted target IDs of managed network access SCP attachments; empty when creation or attachment is disabled. Does not inventory attachments retained outside state. |
+| <a name="output_network_access_scp_content"></a> [network\_access\_scp\_content](#output\_network\_access\_scp\_content) | Compact rendered network access SCP for review, or null when disabled. This is a network perimeter, not a country-based authentication policy. |
+| <a name="output_network_access_scp_id"></a> [network\_access\_scp\_id](#output\_network\_access\_scp\_id) | ID of the network access SCP, or null when disabled. |
 | <a name="output_region_scp_arn"></a> [region\_scp\_arn](#output\_region\_scp\_arn) | ARN of the Region-deny SCP, or null when enable\_region\_scp is false. |
 | <a name="output_region_scp_attachment_target_ids"></a> [region\_scp\_attachment\_target\_ids](#output\_region\_scp\_attachment\_target\_ids) | List of target IDs the Region-deny SCP was attached to. Empty when attachment or creation is disabled. |
 | <a name="output_region_scp_id"></a> [region\_scp\_id](#output\_region\_scp\_id) | ID of the Region-deny SCP, or null when enable\_region\_scp is false. |

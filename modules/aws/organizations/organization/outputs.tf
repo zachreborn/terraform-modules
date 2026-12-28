@@ -6,6 +6,30 @@ output "accounts" {
   value       = aws_organizations_organization.org.accounts
 }
 
+############################################################
+# Network Access Service Control Policy
+############################################################
+
+output "network_access_scp_id" {
+  description = "ID of the network access SCP, or null when disabled."
+  value       = try(module.network_access_scp["network_access_scp"].id, null)
+}
+
+output "network_access_scp_arn" {
+  description = "ARN of the network access SCP, or null when disabled."
+  value       = try(module.network_access_scp["network_access_scp"].arn, null)
+}
+
+output "network_access_scp_content" {
+  description = "Compact rendered network access SCP for review, or null when disabled. This is a network perimeter, not a country-based authentication policy."
+  value       = var.enable_network_access_scp ? local.network_access_scp_content : null
+}
+
+output "network_access_scp_attachment_target_ids" {
+  description = "Sorted target IDs of managed network access SCP attachments; empty when creation or attachment is disabled. Does not inventory attachments retained outside state."
+  value       = sort([for attachment in aws_organizations_policy_attachment.network_access_scp : attachment.target_id])
+}
+
 output "master_account_arn" {
   description = "ARN of the master account"
   value       = aws_organizations_organization.org.master_account_arn

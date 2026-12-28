@@ -1,11 +1,100 @@
 terraform {
-  required_version = ">= 1.0.0"
+  # Cross-variable input validation requires Terraform 1.9 (also supported by OpenTofu 1.9).
+  required_version = ">= 1.9.0"
   required_providers {
     aws = {
+      # Repository baseline; the policy and attachment use no newer attributes.
       source  = "hashicorp/aws"
-      version = ">= 5.78.0"
+      version = ">= 6.0.0"
     }
   }
+}
+
+###########################################################
+# Network Access Service Control Policy
+###########################################################
+
+locals {
+  # Canonicalize host bits and ordering so equivalent caller inputs do not
+  # produce duplicate entries or policy churn. Invalid inputs fail validation.
+  network_access_scp_public_cidrs = sort(distinct([
+    for cidr in var.network_access_scp_allowed_public_cidrs :
+    try("${cidrhost(cidr, 0)}/${tonumber(split("/", cidr)[1])}", cidr)
+  ]))
+
+  # Conditions within a statement are AND-ed. A direct request is denied when
+  # neither its public source nor its private endpoint is approved. IfExists on
+  # the negated operators deliberately matches absent keys (fail closed).
+  network_access_scp_condition = merge(
+    {
+      BoolIfExists = {
+        "aws:PrincipalIsAWSService" = "false"
+        "aws:ViaAWSService"         = "false"
+      }
+    },
+    length(local.network_access_scp_public_cidrs) > 0 ? {
+      NotIpAddressIfExists = {
+        "aws:SourceIp" = local.network_access_scp_public_cidrs
+      }
+    } : {},
+    length(var.network_access_scp_allowed_vpce_ids) > 0 ? {
+      StringNotEqualsIfExists = {
+        "aws:SourceVpce" = sort(distinct(var.network_access_scp_allowed_vpce_ids))
+      }
+    } : {},
+    length(var.network_access_scp_exempted_role_arns) > 0 ? {
+      ArnNotEqualsIfExists = {
+        "aws:PrincipalArn" = sort(distinct(var.network_access_scp_exempted_role_arns))
+      }
+    } : {}
+  )
+
+  network_access_scp_content = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "DenyAccessOutsideApprovedNetworks"
+      Effect    = "Deny"
+      Action    = "*"
+      Resource  = "*"
+      Condition = local.network_access_scp_condition
+    }]
+  })
+
+  # The root's ID may be unknown on an initial plan; keep its for_each key
+  # static rather than keying a set by a computed ID.
+  network_access_scp_attachment_targets = (
+    var.enable_network_access_scp && var.attach_network_access_scp
+    ? (
+      var.network_access_scp_target_ids == null
+      ? { root = aws_organizations_organization.org.roots[0].id }
+      : { for id in toset(var.network_access_scp_target_ids) : id => id }
+    )
+    : {}
+  )
+}
+
+module "network_access_scp" {
+  source = "../policy"
+
+  for_each = var.enable_network_access_scp ? { "network_access_scp" = true } : {}
+
+  content      = local.network_access_scp_content
+  description  = var.network_access_scp_description
+  name         = var.network_access_scp_name
+  skip_destroy = var.network_access_scp_skip_destroy
+  tags         = merge(tomap({ Name = var.network_access_scp_name }), var.tags)
+  type         = "SERVICE_CONTROL_POLICY"
+
+  # Evaluate the creation prerequisites before attempting to create the policy.
+  depends_on = [aws_organizations_organization.org]
+}
+
+resource "aws_organizations_policy_attachment" "network_access_scp" {
+  for_each = local.network_access_scp_attachment_targets
+
+  policy_id    = module.network_access_scp["network_access_scp"].id
+  target_id    = each.value
+  skip_destroy = var.network_access_scp_attachment_skip_destroy
 }
 
 ###########################################################
@@ -19,6 +108,23 @@ resource "aws_organizations_organization" "org" {
 
   lifecycle {
     prevent_destroy = true
+
+    # Guard creation as well as attachment; attachment-only checks are skipped
+    # when a policy is created for review without being enforced.
+    precondition {
+      condition     = !var.enable_network_access_scp || var.feature_set == "ALL"
+      error_message = "The network access SCP requires feature_set = \"ALL\", even when attachment is disabled."
+    }
+
+    precondition {
+      condition     = !var.enable_network_access_scp || contains(coalesce(var.enabled_policy_types, []), "SERVICE_CONTROL_POLICY")
+      error_message = "The network access SCP requires SERVICE_CONTROL_POLICY in enabled_policy_types, even when attachment is disabled."
+    }
+
+    precondition {
+      condition     = !var.enable_network_access_scp || length(local.network_access_scp_content) <= 10240
+      error_message = "The compact network access SCP exceeds the AWS Organizations limit of 10,240 characters. Reduce the approved networks or role exceptions."
+    }
   }
 }
 

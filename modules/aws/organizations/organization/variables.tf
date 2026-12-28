@@ -316,6 +316,129 @@ variable "root_actions_scp_target_ids" {
 }
 
 ############################################################
+# Network Access Service Control Policy
+############################################################
+
+variable "enable_network_access_scp" {
+  description = "(Optional) Creates a policy denying covered member-account requests outside approved networks, not a country-based authentication blocker. Requires ALL features, SERVICE_CONTROL_POLICY, and at least one approved public CIDR or private endpoint. Opt-in; creation alone does not attach it."
+  type        = bool
+  nullable    = false
+  default     = false
+
+  validation {
+    condition     = !var.enable_network_access_scp || length(var.network_access_scp_allowed_public_cidrs) + length(var.network_access_scp_allowed_vpce_ids) > 0
+    error_message = "When enable_network_access_scp is true, supply at least one approved public CIDR or private endpoint."
+  }
+}
+
+variable "attach_network_access_scp" {
+  description = "(Optional) Explicitly opts into enforcement. Requires enable_network_access_scp. Null targets select the organization root; supply pilot OU/account IDs first. Defaults to false, unlike the older SCP attachment toggles."
+  type        = bool
+  nullable    = false
+  default     = false
+
+  validation {
+    condition     = !var.attach_network_access_scp || var.enable_network_access_scp
+    error_message = "attach_network_access_scp requires enable_network_access_scp = true."
+  }
+}
+
+variable "network_access_scp_allowed_public_cidrs" {
+  description = "(Optional) Approved corporate public IPv4/IPv6 CIDR ranges. Both families are supported; unlisted sources are denied. CIDRs are canonicalized and deduplicated. No default addresses, no /0 ranges, and no country-database expansion. Callers must verify ownership, geography, and the combined scope of the ranges."
+  type        = list(string)
+  nullable    = false
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for cidr in var.network_access_scp_allowed_public_cidrs :
+      can(cidrsubnet(cidr, 0, 0)) && can(regex("/[0-9]+$", cidr))
+    ])
+    error_message = "network_access_scp_allowed_public_cidrs must contain valid IPv4 or IPv6 CIDR ranges with an explicit prefix length."
+  }
+
+  validation {
+    condition = alltrue([
+      for cidr in var.network_access_scp_allowed_public_cidrs :
+      try(tonumber(split("/", cidr)[1]) != 0, true)
+    ])
+    error_message = "network_access_scp_allowed_public_cidrs must not contain unrestricted /0 ranges."
+  }
+}
+
+variable "network_access_scp_allowed_vpce_ids" {
+  description = "(Optional) Exact approved VPC endpoint IDs. An approved endpoint is an alternative to an approved public source IP; other endpoints and missing context are denied. Protect endpoint/network access separately. Empty means no private-path exception."
+  type        = list(string)
+  nullable    = false
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for id in var.network_access_scp_allowed_vpce_ids :
+      can(regex("^vpce-([0-9a-f]{8}|[0-9a-f]{17})$", id))
+    ])
+    error_message = "network_access_scp_allowed_vpce_ids must contain exact VPC endpoint IDs, not wildcards or VPC IDs."
+  }
+}
+
+variable "network_access_scp_exempted_role_arns" {
+  description = "(Optional) Exact IAM role ARNs exempt from this deny, including any path. Defaults to none. Wildcards, users, root, and assumed-role session ARNs are rejected. Exceptions reduce coverage; restrict role trust, assumption, passing, and modification separately."
+  type        = list(string)
+  nullable    = false
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for arn in var.network_access_scp_exempted_role_arns :
+      can(regex("^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]{1,64}$", arn))
+    ])
+    error_message = "network_access_scp_exempted_role_arns must contain exact IAM role ARNs with a 12-digit account ID and no wildcards."
+  }
+}
+
+variable "network_access_scp_target_ids" {
+  description = "(Optional) Organization root, OU, or account IDs. With creation and attachment enabled, null selects the root, [] attaches nowhere, and an explicit list selects pilot targets. Duplicates are ignored. Explicit IDs must be known at plan time."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition = var.network_access_scp_target_ids == null ? true : alltrue([
+      for id in var.network_access_scp_target_ids :
+      can(regex("^(r-[a-z0-9]{4,32}|ou-[a-z0-9]{4,32}-[a-z0-9]{8,32}|[0-9]{12})$", id))
+    ])
+    error_message = "network_access_scp_target_ids must contain organization root, OU, or 12-digit account IDs."
+  }
+}
+
+variable "network_access_scp_name" {
+  description = "(Optional) Name of the network access SCP."
+  type        = string
+  nullable    = false
+  default     = "DenyAccessOutsideApprovedNetworks"
+}
+
+variable "network_access_scp_description" {
+  description = "(Optional) Description of the network access SCP."
+  type        = string
+  nullable    = false
+  default     = "Denies covered member-account requests outside approved public networks or private endpoints; not a country-based sign-in restriction."
+}
+
+variable "network_access_scp_skip_destroy" {
+  description = "(Optional) Retain the policy when removed from state/configuration. This does not retain its attachments; attachment retention is controlled separately. Does not prevent policy updates."
+  type        = bool
+  nullable    = false
+  default     = false
+}
+
+variable "network_access_scp_attachment_skip_destroy" {
+  description = "(Optional) Retain attachments when removed from state/configuration. WARNING: retained attachments keep enforcing the policy even when attach_network_access_scp becomes false, and can prevent policy deletion. Leave false for normal managed rollback."
+  type        = bool
+  nullable    = false
+  default     = false
+}
+
+############################################################
 # General Variables
 ############################################################
 
