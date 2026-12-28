@@ -4,14 +4,11 @@ version: "= 0.25.1"
 formatter: markdown table
 
 settings:
+  # Module libraries document supported constraints, not local init selections.
   lockfile: false
 
 recursive:
   enabled: false
-
-settings:
-  # Module libraries document supported constraints, not local init selections.
-  lockfile: false
 
 output:
   file: README.md
