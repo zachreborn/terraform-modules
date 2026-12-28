@@ -87,17 +87,17 @@ run "valid_baseline_plans_successfully" {
   }
 
   assert {
-    condition     = aws_cloudformation_stack_set_instance.this.call_as == "SELF"
+    condition     = aws_cloudformation_stack_set_instance.this[0].call_as == "SELF"
     error_message = "stack_set_instance call_as should default to SELF."
   }
 
   assert {
-    condition     = aws_cloudformation_stack_set_instance.this.stack_set_name == "test-stack-set"
+    condition     = aws_cloudformation_stack_set_instance.this[0].stack_set_name == "test-stack-set"
     error_message = "stack_set_instance should reference the stack set's name."
   }
 
   assert {
-    condition     = aws_cloudformation_stack_set_instance.this.deployment_targets[0].organizational_unit_ids == toset(["ou-abcd-11111111"])
+    condition     = aws_cloudformation_stack_set_instance.this[0].deployment_targets[0].organizational_unit_ids == toset(["ou-abcd-11111111"])
     error_message = "deployment_targets.organizational_unit_ids should pass through unchanged."
   }
 }
@@ -258,17 +258,17 @@ run "stack_set_instance_deployment_targets_pass_through" {
   }
 
   assert {
-    condition     = aws_cloudformation_stack_set_instance.this.stack_set_instance_region == "us-west-2"
+    condition     = aws_cloudformation_stack_set_instance.this[0].stack_set_instance_region == "us-west-2"
     error_message = "stack_set_instance_region should pass through unchanged."
   }
 
   assert {
-    condition     = aws_cloudformation_stack_set_instance.this.deployment_targets[0].accounts == toset(["111111111111", "222222222222"])
+    condition     = aws_cloudformation_stack_set_instance.this[0].deployment_targets[0].accounts == toset(["111111111111", "222222222222"])
     error_message = "deployment_targets.accounts should pass through unchanged."
   }
 
   assert {
-    condition     = aws_cloudformation_stack_set_instance.this.deployment_targets[0].account_filter_type == "INTERSECTION"
+    condition     = aws_cloudformation_stack_set_instance.this[0].deployment_targets[0].account_filter_type == "INTERSECTION"
     error_message = "deployment_targets.account_filter_type should pass through unchanged."
   }
 }

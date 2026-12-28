@@ -1,5 +1,21 @@
 mock_provider "aws" {}
 
+run "null_capabilities_preserves_optional_default" {
+  command = plan
+
+  variables {
+    name                    = "test-stack-set"
+    template_body           = jsonencode({ Resources = {} })
+    capabilities            = null
+    organizational_unit_ids = ["ou-abcd-11111111"]
+  }
+
+  assert {
+    condition     = aws_cloudformation_stack_set.this.capabilities == null
+    error_message = "The optional capabilities input must accept null without iterating a null collection."
+  }
+}
+
 run "valid_baseline_does_not_fail" {
   command = plan
 

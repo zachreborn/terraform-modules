@@ -3,6 +3,7 @@
 Usage: python3 resource_telemetry.py --phase test -- tofu test -no-color
 Samples go directly to job logs: runner shutdown can prevent artifact uploads.
 SIGINT/SIGTERM are forwarded to an isolated command group with bounded cleanup.
+Cleanup defaults to two seconds; --grace extends it for nested process owners.
 No environment, command lines, provider state, or raw kernel logs are collected.
 Memory uses KiB, disk uses bytes, and CPU uses cumulative ticks (compare adjacent
 samples using ticks_per_second). Cgroup counters are optional on older hosts.
@@ -13,6 +14,7 @@ signal sender; correlate the last samples with GitHub's runner diagnostics.
 
 import argparse
 import json
+import math
 import os
 import signal
 import subprocess
@@ -233,10 +235,27 @@ def supervise(command, phase, interval=5.0, grace=2.0):
         return 128 + received[0] if received else code
 
 
+def positive_grace(value):
+    """Reject unbounded or nonpositive command-line cleanup budgets."""
+    try:
+        grace = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("grace must be finite and positive") from error
+    if not math.isfinite(grace) or grace <= 0:
+        raise argparse.ArgumentTypeError("grace must be finite and positive")
+    return grace
+
+
 def main():
     """Keep telemetry labels fixed; never serialize the supplied command."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--phase", required=True, choices=("version", "init", "test"))
+    parser.add_argument(
+        "--grace",
+        type=positive_grace,
+        default=2.0,
+        help="Seconds allowed for interrupted command cleanup (default: 2)",
+    )
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command
@@ -244,7 +263,7 @@ def main():
         command = command[1:]
     if not command:
         parser.error("a command is required")
-    return supervise(command, args.phase)
+    return supervise(command, args.phase, grace=args.grace)
 
 
 if __name__ == "__main__":
