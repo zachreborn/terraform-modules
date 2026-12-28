@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from check_scheduler_role_evidence import require
+from check_scheduler_role_evidence import require, safe_error
 
 CASES = {
     "external_null": "target_role_arn must be provided when create_target_role is false.",
@@ -117,9 +117,11 @@ def main():
     args = parser.parse_args()
     module = args.module.resolve()
     fixture = module / "tests/fixtures/deferred_role"
+    stage = "initialization"
     try:
         initialize(module, fixture)
         for name, message in CASES.items():
+            stage = name
             result = subprocess.run(
                 [
                     "tofu",
@@ -141,14 +143,10 @@ def main():
                 message,
             )
             print(f"Deferred role check passed: {name}")
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-        subprocess.CalledProcessError,
-    ):
-        parser.exit(1, "Deferred Scheduler role checks failed.\n")
+    except subprocess.CalledProcessError:
+        parser.exit(1, "Deferred Scheduler role initialization failed.\n")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.exit(1, f"Deferred role check failed ({stage}): {safe_error(error)}.\n")
 
 
 if __name__ == "__main__":

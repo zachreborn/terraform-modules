@@ -9,12 +9,57 @@ INITIAL = "computed_external_initial_plan"
 APPLIED = "computed_external_wiring"
 IDENTITY = "terraform_data.external_role_identity"
 SCHEDULE = "module.schedule.aws_scheduler_schedule.this"
+SCHEMA_KEYS = {
+    "@testrun",
+    "actions",
+    "address",
+    "after_unknown",
+    "change",
+    "detail",
+    "diagnostic",
+    "errored",
+    "external_role_arn",
+    "failed",
+    "output",
+    "output_changes",
+    "passed",
+    "planned_values",
+    "resource_changes",
+    "role_arn",
+    "root_module",
+    "schedule",
+    "severity",
+    "skipped",
+    "status",
+    "summary",
+    "target",
+    "target_role_arn",
+    "test_run",
+    "test_summary",
+    "type",
+    "values",
+}
+
+
+class EvidenceError(ValueError):
+    """A validation failure whose message is a static, safe diagnostic."""
 
 
 def require(condition, message):
     """Reject missing or mismatched evidence without printing state values."""
     if not condition:
-        raise ValueError(message)
+        raise EvidenceError(message)
+
+
+def safe_error(error):
+    """Expose static reasons and allowlisted schema keys, never arbitrary data."""
+    if isinstance(error, EvidenceError):
+        return str(error)
+    if isinstance(error, KeyError) and error.args:
+        key = error.args[0]
+        if isinstance(key, str) and key in SCHEMA_KEYS:
+            return f"Missing evidence key: {key}"
+    return type(error).__name__
 
 
 def resources(module):
@@ -97,8 +142,11 @@ def main():
     try:
         with args.test_output.open(encoding="utf-8") as stream:
             verify(json.loads(line) for line in stream)
-    except (OSError, ValueError, KeyError, TypeError, IndexError):
-        parser.exit(1, "Scheduler computed-role evidence failed.\n")
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+        parser.exit(
+            1,
+            f"Scheduler computed-role evidence failed: {safe_error(error)}.\n",
+        )
     print("Scheduler computed-role evidence passed.")
 
 

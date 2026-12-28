@@ -10,6 +10,8 @@ from check_scheduler_role_evidence import (
     INITIAL,
     SCHEDULE,
     TESTFILE,
+    EvidenceError,
+    safe_error,
     verify,
 )
 
@@ -85,6 +87,21 @@ class EvidenceTests(unittest.TestCase):
     def test_valid_evidence(self):
         """Accept the complete successful envelope."""
         verify([{"type": "test_file", "@testfile": TESTFILE}, *fixture()])
+
+    def test_safe_failure_details(self):
+        """Useful static reasons survive while arbitrary exception data does not."""
+        self.assertEqual(safe_error(EvidenceError("Missing plan")), "Missing plan")
+        self.assertEqual(
+            safe_error(KeyError("after_unknown")),
+            "Missing evidence key: after_unknown",
+        )
+        for error in (
+            KeyError("synthetic-private-value"),
+            ValueError("synthetic-private-value"),
+            TypeError("synthetic-private-value"),
+        ):
+            with self.subTest(kind=type(error).__name__):
+                self.assertEqual(safe_error(error), type(error).__name__)
 
     def test_missing_records(self):
         """Every record is necessary to establish success."""
