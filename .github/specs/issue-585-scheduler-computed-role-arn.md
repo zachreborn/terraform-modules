@@ -85,6 +85,14 @@ Focused additions cover explicit true, null-to-true defaulting, external ECS and
 universal targets, and both invalid input combinations including omitted-flag
 external callers. Assert all five counts in both modes and retain exact role
 pass-through and created-only output checks.
+Keep instance-count assertions in a plan run and mock-derived identity assertions
+in a separate apply run so the same tests work with Terraform mock timing.
+The deferred-role fixture additionally proves that an unknown external identity
+resolving to null and an internal-mode identity resolving to a non-null ARN are
+both rejected at apply after independently successful plans. Run its negative
+cases through `check_scheduler_deferred_roles.py`, verifying exact apply-time
+diagnostics and rejecting unrelated errors; do not rely on child-resource
+`expect_failures` references that the native framework cannot address.
 
 Use an unmocked built-in `terraform_data.output` for the computed external ARN,
 with AWS mocked and real module composition. A fresh plan must independently

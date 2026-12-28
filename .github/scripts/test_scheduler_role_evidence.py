@@ -3,6 +3,7 @@
 import copy
 import unittest
 
+from check_scheduler_deferred_roles import CASES, verify_case
 from check_scheduler_role_evidence import (
     APPLIED,
     IDENTITY,
@@ -123,6 +124,82 @@ class EvidenceTests(unittest.TestCase):
         state[1]["values"]["target"][0]["role_arn"] = "wrong-role"
         with self.assertRaises(ValueError):
             verify(records)
+
+
+def deferred_fixture(name):
+    """Represent a deferred precondition failure before native test cleanup."""
+    return [
+        {
+            "type": "test_run",
+            "@testrun": f"{name}_plan",
+            "test_run": {"status": "pass"},
+        },
+        {
+            "type": "test_plan",
+            "@testrun": f"{name}_plan",
+            "test_plan": {
+                "output_changes": {"external_role_arn": {"after_unknown": True}},
+            },
+        },
+        {
+            "type": "test_run",
+            "@testrun": f"{name}_apply",
+            "test_run": {"status": "error"},
+        },
+        {
+            "type": "diagnostic",
+            "@testrun": f"{name}_apply",
+            "diagnostic": {
+                "severity": "error",
+                "summary": "Resource precondition failed",
+                "detail": CASES[name],
+            },
+        },
+        {"type": "test_cleanup"},
+        {
+            "type": "test_summary",
+            "test_summary": {
+                "status": "error",
+                "passed": 1,
+                "failed": 0,
+                "errored": 1,
+                "skipped": 0,
+            },
+        },
+    ]
+
+
+class DeferredEvidenceTests(unittest.TestCase):
+    """Do not confuse initialization/cleanup failures with the intended failure."""
+
+    def test_expected_apply_failures(self):
+        """Both semantic failure paths satisfy the checker."""
+        for name, message in CASES.items():
+            with self.subTest(name=name):
+                verify_case(deferred_fixture(name), name, message)
+
+    def test_cleanup_only_failure_is_insufficient(self):
+        """A precondition encountered only during cleanup does not prove apply."""
+        records = deferred_fixture("external_null")
+        records[3], records[4] = records[4], records[3]
+        with self.assertRaises(ValueError):
+            verify_case(records, "external_null", CASES["external_null"])
+
+    def test_wrong_diagnostic_fails(self):
+        """Unrelated engine/provider failures are never accepted."""
+        records = deferred_fixture("external_null")
+        records[3]["diagnostic"]["summary"] = "Missing required provider"
+        with self.assertRaises(ValueError):
+            verify_case(records, "external_null", CASES["external_null"])
+
+    def test_known_identity_fails(self):
+        """A known null or literal must not substitute for a deferred identity."""
+        records = deferred_fixture("external_null")
+        records[1]["test_plan"]["output_changes"]["external_role_arn"] = {
+            "after_unknown": False,
+        }
+        with self.assertRaises(ValueError):
+            verify_case(records, "external_null", CASES["external_null"])
 
 
 if __name__ == "__main__":

@@ -266,6 +266,9 @@ jobs:
               "-json-into=${RUNNER_TEMP}/scheduler-computed-role.jsonl"
           python3 .github/scripts/check_scheduler_role_evidence.py \
             "${RUNNER_TEMP}/scheduler-computed-role.jsonl"
+          python3 .github/scripts/resource_telemetry.py --phase test -- \
+            python3 .github/scripts/check_scheduler_deferred_roles.py \
+              --module modules/aws/eventbridge_scheduler
 
   test_opentofu:
     name: Test OpenTofu

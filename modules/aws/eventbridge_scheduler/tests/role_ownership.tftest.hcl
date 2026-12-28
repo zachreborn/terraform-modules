@@ -37,6 +37,15 @@ run "explicit_internal_ownership" {
     condition     = length(data.aws_caller_identity.current) == 1 && length(data.aws_partition.current) == 1 && length(data.aws_region.current) == 1 && length(module.target_role) == 1 && length(module.target_invoke_policy) == 1
     error_message = "Explicit internal ownership must retain all five counted instances."
   }
+}
+
+# Terraform resolves these mock-derived identities at apply time by default.
+# Keep the independent plan/count proof above and preserve every value assertion.
+run "explicit_internal_ownership_values" {
+  command = apply
+  variables {
+    create_target_role = true
+  }
   assert {
     condition = (
       output.target_role_created &&
