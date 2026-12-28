@@ -49,12 +49,12 @@ variable "address_allocation_ids" {
 }
 
 variable "as2_transports" {
-  description = "(Optional) The transport method for AS2 messages. Valid values are HTTP."
+  description = "(Optional) AS2 transport: null or exactly one HTTP entry."
   type        = list(string)
   default     = null
   validation {
-    condition     = var.as2_transports == null ? true : can(regex("^(HTTP)$", var.as2_transports))
-    error_message = "The value of as2_transports must be either null, or HTTP."
+    condition     = var.as2_transports == null ? true : var.as2_transports == tolist(["HTTP"])
+    error_message = "as2_transports must be null or exactly [\"HTTP\"]."
   }
 }
 
@@ -143,12 +143,12 @@ variable "security_group_ids" {
 }
 
 variable "security_policy_name" {
-  description = "(Optional) Specifies the name of the security policy that is attached to the server.  Possible values are TransferSecurityPolicy-2018-11, TransferSecurityPolicy-2020-06, TransferSecurityPolicy-FIPS-2020-06, TransferSecurityPolicy-FIPS-2023-05, TransferSecurityPolicy-2022-03, TransferSecurityPolicy-2023-05, TransferSecurityPolicy-PQ-SSH-Experimental-2023-04, TransferSecurityPolicy-2024-01, and TransferSecurityPolicy-PQ-SSH-FIPS-Experimental-2023-04. Default value is: TransferSecurityPolicy-2024-01."
+  description = "(Optional) Server security policy. TransferSecurityPolicy-2025-03 prefers production hybrid ML-KEM key exchange for SFTP only, with classical fallback; FTPS/FTP/AS2 and SSH authentication are not made post-quantum. Existing supported policies remain explicit rollback choices; experimental 2023-04 policies are deprecated."
   type        = string
-  default     = "TransferSecurityPolicy-2024-01"
+  default     = "TransferSecurityPolicy-2025-03"
   validation {
-    condition     = can(regex("^(TransferSecurityPolicy-2018-11|TransferSecurityPolicy-2020-06|TransferSecurityPolicy-FIPS-2020-06|TransferSecurityPolicy-FIPS-2023-05|TransferSecurityPolicy-2022-03|TransferSecurityPolicy-2023-05|TransferSecurityPolicy-2024-01|TransferSecurityPolicy-PQ-SSH-Experimental-2023-04|TransferSecurityPolicy-PQ-SSH-FIPS-Experimental-2023-04)$", var.security_policy_name))
-    error_message = "The value of security_policy_name must be one of the following: TransferSecurityPolicy-2018-11, TransferSecurityPolicy-2020-06, TransferSecurityPolicy-FIPS-2020-06, TransferSecurityPolicy-FIPS-2023-05, TransferSecurityPolicy-2022-03, TransferSecurityPolicy-2023-05, TransferSecurityPolicy-PQ-SSH-Experimental-2023-04, TransferSecurityPolicy-PQ-SSH-FIPS-Experimental-2023-04."
+    condition     = can(regex("^(TransferSecurityPolicy-2018-11|TransferSecurityPolicy-2020-06|TransferSecurityPolicy-FIPS-2020-06|TransferSecurityPolicy-FIPS-2023-05|TransferSecurityPolicy-2022-03|TransferSecurityPolicy-2023-05|TransferSecurityPolicy-2024-01|TransferSecurityPolicy-2025-03|TransferSecurityPolicy-FIPS-2025-03|TransferSecurityPolicy-PQ-SSH-Experimental-2023-04|TransferSecurityPolicy-PQ-SSH-FIPS-Experimental-2023-04)$", var.security_policy_name))
+    error_message = "security_policy_name must be a supported TransferSecurityPolicy, including production 2025-03/FIPS-2025-03 or an explicitly selected supported legacy policy; null, empty and unknown names are invalid."
   }
 }
 

@@ -82,44 +82,72 @@ variable "transit_gateway_id" {
 
 variable "tunnel_ike_versions" {
   type        = list(string)
-  description = "(Optional) The IKE versions that are permitted for the first VPN tunnel. Valid values are ikev1 | ikev2."
+  description = "(Optional) The IKE versions that are permitted for both VPN tunnels. Valid values are ikev1 | ikev2. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["ikev2"]
+  validation {
+    condition     = try(length(var.tunnel_ike_versions) > 0 && alltrue([for value in var.tunnel_ike_versions : contains(["ikev1", "ikev2"], value)]), false)
+    error_message = "Tunnel_ike_versions must be non-empty and contain only ikev1 or ikev2."
+  }
 }
 
 variable "tunnel_phase1_dh_group_numbers" {
   type        = list(string)
-  description = "(Optional) List of one or more Diffie-Hellman group numbers that are permitted for the first VPN tunnel for phase 1 IKE negotiations. Valid values are 2 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24."
+  description = "(Optional) List of one or more Diffie-Hellman group numbers that are permitted for both VPN tunnels for phase 1 IKE negotiations. Valid values are 2 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"]
+  validation {
+    condition     = try(length(var.tunnel_phase1_dh_group_numbers) > 0 && alltrue([for value in var.tunnel_phase1_dh_group_numbers : contains(["2", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"], value)]), false)
+    error_message = "Tunnel_phase1_dh_group_numbers must be non-empty and contain only classical DH groups 2 or 14-24; ML-KEM methods are not classical DH groups."
+  }
 }
 
 variable "tunnel_phase1_encryption_algorithms" {
   type        = list(string)
-  description = "(Optional) List of one or more encryption algorithms that are permitted for the first VPN tunnel for phase 1 IKE negotiations. Valid values are AES128 | AES256 | AES128-GCM-16 | AES256-GCM-16."
+  description = "(Optional) List of one or more encryption algorithms that are permitted for both VPN tunnels for phase 1 IKE negotiations. Valid values are AES128 | AES256 | AES128-GCM-16 | AES256-GCM-16. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["AES256", "AES256-GCM-16"]
+  validation {
+    condition     = try(length(var.tunnel_phase1_encryption_algorithms) > 0 && alltrue([for value in var.tunnel_phase1_encryption_algorithms : contains(["AES128", "AES256", "AES128-GCM-16", "AES256-GCM-16"], value)]), false)
+    error_message = "Tunnel_phase1_encryption_algorithms must be non-empty and contain only AES128, AES256, AES128-GCM-16 or AES256-GCM-16."
+  }
 }
 
 variable "tunnel_phase1_integrity_algorithms" {
   type        = list(string)
-  description = "(Optional) One or more integrity algorithms that are permitted for the first VPN tunnel for phase 1 IKE negotiations. Valid values are SHA1 | SHA2-256 | SHA2-384 | SHA2-512."
+  description = "(Optional) One or more integrity algorithms that are permitted for both VPN tunnels for phase 1 IKE negotiations. Valid values are SHA1 | SHA2-256 | SHA2-384 | SHA2-512. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["SHA2-256", "SHA2-384", "SHA2-512"]
+  validation {
+    condition     = try(length(var.tunnel_phase1_integrity_algorithms) > 0 && alltrue([for value in var.tunnel_phase1_integrity_algorithms : contains(["SHA1", "SHA2-256", "SHA2-384", "SHA2-512"], value)]), false)
+    error_message = "Tunnel_phase1_integrity_algorithms must be non-empty and contain only SHA1, SHA2-256, SHA2-384 or SHA2-512."
+  }
 }
 
 variable "tunnel_phase2_dh_group_numbers" {
   type        = list(string)
-  description = "(Optional) List of one or more Diffie-Hellman group numbers that are permitted for the first VPN tunnel for phase 2 IKE negotiations. Valid values are 2 | 5 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24."
+  description = "(Optional) List of one or more Diffie-Hellman group numbers that are permitted for both VPN tunnels for phase 2 IKE negotiations. Valid values are 2 | 5 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"]
+  validation {
+    condition     = try(length(var.tunnel_phase2_dh_group_numbers) > 0 && alltrue([for value in var.tunnel_phase2_dh_group_numbers : contains(["2", "5", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"], value)]), false)
+    error_message = "Tunnel_phase2_dh_group_numbers must be non-empty and contain only classical DH groups 2, 5 or 14-24; ML-KEM methods are not classical DH groups."
+  }
 }
 
 variable "tunnel_phase2_encryption_algorithms" {
   type        = list(string)
-  description = "(Optional) List of one or more encryption algorithms that are permitted for the first VPN tunnel for phase 2 IKE negotiations. Valid values are AES128 | AES256 | AES128-GCM-16 | AES256-GCM-16."
+  description = "(Optional) List of one or more encryption algorithms that are permitted for both VPN tunnels for phase 2 IKE negotiations. Valid values are AES128 | AES256 | AES128-GCM-16 | AES256-GCM-16. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["AES256", "AES256-GCM-16"]
+  validation {
+    condition     = try(length(var.tunnel_phase2_encryption_algorithms) > 0 && alltrue([for value in var.tunnel_phase2_encryption_algorithms : contains(["AES128", "AES256", "AES128-GCM-16", "AES256-GCM-16"], value)]), false)
+    error_message = "Tunnel_phase2_encryption_algorithms must be non-empty and contain only AES128, AES256, AES128-GCM-16 or AES256-GCM-16."
+  }
 }
 
 variable "tunnel_phase2_integrity_algorithms" {
   type        = list(string)
-  description = "(Optional) List of one or more integrity algorithms that are permitted for the first VPN tunnel for phase 2 IKE negotiations. Valid values are SHA1 | SHA2-256 | SHA2-384 | SHA2-512."
+  description = "(Optional) List of one or more integrity algorithms that are permitted for both VPN tunnels for phase 2 IKE negotiations. Valid values are SHA1 | SHA2-256 | SHA2-384 | SHA2-512. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds."
   default     = ["SHA2-256", "SHA2-384", "SHA2-512"]
+  validation {
+    condition     = try(length(var.tunnel_phase2_integrity_algorithms) > 0 && alltrue([for value in var.tunnel_phase2_integrity_algorithms : contains(["SHA1", "SHA2-256", "SHA2-384", "SHA2-512"], value)]), false)
+    error_message = "Tunnel_phase2_integrity_algorithms must be non-empty and contain only SHA1, SHA2-256, SHA2-384 or SHA2-512."
+  }
 }
 
 variable "tunnel_startup_action" {

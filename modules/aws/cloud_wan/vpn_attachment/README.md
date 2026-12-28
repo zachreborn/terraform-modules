@@ -66,6 +66,94 @@ module "cloud_wan_vpn_cert" {
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
+## Classical cryptography and migration (major release)
+
+This module manages AWS Site-to-Site VPN customer gateways and connections, with optional Cloud WAN site-to-site VPN attachments. See the [repository readiness inventory and operator verification procedure](../../../../docs/post-quantum-readiness.md). Evidence checked 2026-12-19.
+
+### Prerequisites and protection boundary
+
+- Provision the VPC/TGW (legacy module) or Cloud WAN core network (attachment module), routes, customer gateway device and its matching crypto proposals first. Example IDs and TEST-NET addresses below are placeholders to replace with approved existing resources.
+- Defaults remain classical: IKEv2, AES256/AES256-GCM-16, SHA2-256/384/512, classical DH groups 14–24, and startup action `add` on **both tunnels and both phases**. AES-256 does not make classical key establishment post-quantum. PSKs/certificate authentication and management API TLS are separate boundaries.
+- [AWS supports RFC 9370 additional key-exchange rounds](https://docs.aws.amazon.com/vpn/latest/s2svpn/tunnel-configure.html), but the [released AWS 6.75.0 provider schema](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/ec2/vpnsite_connection.go) cannot configure them; [upstream #51497](https://github.com/hashicorp/terraform-provider-aws/issues/51497) remains the blocker. There is no provider floor that enables this missing interface. No additional-round input or CLI workaround is provided.
+- ML-KEM method IDs 35/36/37 belong to additional rounds, **not** ordinary DH lists. All seven list inputs now reject empty/null lists and unsupported/null members. Supported classical legacy overrides remain legal, including phase 2 DH group 5; phase 1 group 5 is invalid.
+- The future separately reviewed target is IKEv2 plus optional ML-KEM-768 method 36 in an additional round for each phase of each tunnel. Required rounds need a distinct device migration. Service launch coverage is commercial and US GovCloud; China coverage is unverified. Confirm actual partition, region, peer RFC 9370 support and service availability before future deployment.
+- Offline tests and configuration outputs are **not negotiation evidence**. PQ negotiation remains blocked. For an approved ordinary-IKE canary, the network owner must preapprove costs, region/device versions, maintenance and teardown/rollback ownership; check tunnel health, routes, traffic and peer proposals on both tunnels/phases, capture redacted evidence, and retain a working redundant path. Do not supply live credentials or PSKs to tests.
+
+### Compatibility and stable keyed identity
+
+No cryptographic defaults change in this module; validation is tightened. Existing keyed customer gateway, VPN and optional Cloud WAN attachment addresses/output shapes are unchanged. Root Cloud WAN is not a VPN wrapper and does not forward these inputs. Updating explicit crypto settings may rekey/disrupt each tunnel for minutes; preserve redundant routes, coordinate both phases/tunnels with the device owner and schedule maintenance. Logging options and attachment creation remain independently caller-controlled.
+
+### Before / explicit classical compatibility profile
+
+This full caller explicitly selects a broad supported classical compatibility profile. No PQ additional round is configured.
+
+```hcl
+module "branch_vpn" {
+  source = "github.com/zachreborn/terraform-modules//modules/aws/cloud_wan/vpn_attachment"
+
+  customer_gateways = {
+    office = { ip_address = "192.0.2.10", bgp_asn = 65001 }
+  }
+  static_routes_only = false
+  create_cloud_wan_attachment = true
+  core_network_id = "core-network-0123456789abcdef0"
+  tunnel_ike_versions = ["ikev1", "ikev2"]
+  tunnel_phase1_dh_group_numbers = ["2", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"]
+  tunnel_phase2_dh_group_numbers = ["2", "5", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"]
+  tunnel_phase1_encryption_algorithms = ["AES128", "AES256", "AES128-GCM-16", "AES256-GCM-16"]
+  tunnel_phase2_encryption_algorithms = ["AES128", "AES256", "AES128-GCM-16", "AES256-GCM-16"]
+  tunnel_phase1_integrity_algorithms = ["SHA1", "SHA2-256", "SHA2-384", "SHA2-512"]
+  tunnel_phase2_integrity_algorithms = ["SHA1", "SHA2-256", "SHA2-384", "SHA2-512"]
+  tunnel_startup_action = "add"
+}
+```
+
+### After / retained module classical defaults
+
+```hcl
+module "branch_vpn" {
+  source = "github.com/zachreborn/terraform-modules//modules/aws/cloud_wan/vpn_attachment"
+
+  customer_gateways = {
+    office = { ip_address = "192.0.2.10", bgp_asn = 65001 }
+  }
+  static_routes_only = false
+  create_cloud_wan_attachment = true
+  core_network_id = "core-network-0123456789abcdef0"
+}
+```
+
+### Rollback or defer / explicitly preserve peer-compatible proposals
+
+Keep the upgraded module and explicitly pin **all seven** proposal lists to the recorded peer-compatible values (the broad example below is not a security recommendation). Coordinate the peer rollback and monitor both tunnel negotiations/routes; reverting proposals can cause another minutes-long rekey/disruption. `add` keeps initiation at the customer gateway. Do not put PSKs in source or logs.
+
+```hcl
+module "branch_vpn" {
+  source = "github.com/zachreborn/terraform-modules//modules/aws/cloud_wan/vpn_attachment"
+
+  customer_gateways = {
+    office = { ip_address = "192.0.2.10", bgp_asn = 65001 }
+  }
+  static_routes_only = false
+  create_cloud_wan_attachment = true
+  core_network_id = "core-network-0123456789abcdef0"
+  tunnel_ike_versions = ["ikev1", "ikev2"]
+  tunnel_phase1_dh_group_numbers = ["2", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"]
+  tunnel_phase2_dh_group_numbers = ["2", "5", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"]
+  tunnel_phase1_encryption_algorithms = ["AES128", "AES256", "AES128-GCM-16", "AES256-GCM-16"]
+  tunnel_phase2_encryption_algorithms = ["AES128", "AES256", "AES128-GCM-16", "AES256-GCM-16"]
+  tunnel_phase1_integrity_algorithms = ["SHA1", "SHA2-256", "SHA2-384", "SHA2-512"]
+  tunnel_phase2_integrity_algorithms = ["SHA1", "SHA2-256", "SHA2-384", "SHA2-512"]
+  tunnel_startup_action = "add"
+}
+```
+
+### Outputs and floor compatibility
+
+Existing customer-gateway, VPN and Cloud WAN attachment ID/detail maps remain keyed by caller gateway name; disabled attachments return empty maps. No synthetic PQ output is added. AWS provider >=6.27.0 remains necessary for routing_policy_label, and tool >=1.3.0 for optional object attributes; neither changes here.
+
+Authoritative references: [AWS tunnel options](https://docs.aws.amazon.com/vpn/latest/s2svpn/tunnel-configure.html), [AWS data protection](https://docs.aws.amazon.com/vpn/latest/s2svpn/data-protection.html), [provider resource documentation](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpn_connection). Management TLS readiness is separate: see [provider runtime follow-up #572](https://github.com/zachreborn/terraform-modules/issues/572).
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 
@@ -110,8 +198,8 @@ No modules.
 | <a name="input_transport_transit_gateway_attachment_id"></a> [transport\_transit\_gateway\_attachment\_id](#input\_transport\_transit\_gateway\_attachment\_id) | (Optional) The attachment ID of the Transit Gateway attachment to a Direct Connect Gateway. Required when outside\_ip\_address\_type is PrivateIpv4. Obtained from the aws\_ec2\_transit\_gateway\_dx\_gateway\_attachment data source. | `string` | `null` | no |
 | <a name="input_tunnel1_dpd_timeout_action"></a> [tunnel1\_dpd\_timeout\_action](#input\_tunnel1\_dpd\_timeout\_action) | (Optional) Action to take after a DPD timeout occurs for the first tunnel. Valid values are clear \| none \| restart. Defaults to clear. | `string` | `"clear"` | no |
 | <a name="input_tunnel1_dpd_timeout_seconds"></a> [tunnel1\_dpd\_timeout\_seconds](#input\_tunnel1\_dpd\_timeout\_seconds) | (Optional) Number of seconds after which a DPD timeout occurs for the first tunnel. Must be 30 or higher. Defaults to 30. | `number` | `30` | no |
-| <a name="input_tunnel1_inside_cidr"></a> [tunnel1\_inside\_cidr](#input\_tunnel1\_inside\_cidr) | (Optional) The CIDR block of the inside IP addresses for the first VPN tunnel. Must be a /30 from the AWS-reserved link-local range for VPN tunnels (169 dot 254 dot 0 dot 0 slash 16). | `string` | `null` | no |
-| <a name="input_tunnel1_inside_ipv6_cidr"></a> [tunnel1\_inside\_ipv6\_cidr](#input\_tunnel1\_inside\_ipv6\_cidr) | (Optional) The range of inside IPv6 addresses for the first VPN tunnel. Only applicable when tunnel\_inside\_ip\_version is ipv6 and the VPN connection is also attached to an EC2 Transit Gateway (managed outside of this module). Must be a /126 from the local fd00::/8 range. | `string` | `null` | no |
+| <a name="input_tunnel1_inside_cidr"></a> [tunnel1\_inside\_cidr](#input\_tunnel1\_inside\_cidr) | (Optional) The CIDR block of the inside IP addresses for both VPN tunnels. Must be a /30 from the AWS-reserved link-local range for VPN tunnels (169 dot 254 dot 0 dot 0 slash 16). | `string` | `null` | no |
+| <a name="input_tunnel1_inside_ipv6_cidr"></a> [tunnel1\_inside\_ipv6\_cidr](#input\_tunnel1\_inside\_ipv6\_cidr) | (Optional) The range of inside IPv6 addresses for both VPN tunnels. Only applicable when tunnel\_inside\_ip\_version is ipv6 and the VPN connection is also attached to an EC2 Transit Gateway (managed outside of this module). Must be a /126 from the local fd00::/8 range. | `string` | `null` | no |
 | <a name="input_tunnel1_log_options"></a> [tunnel1\_log\_options](#input\_tunnel1\_log\_options) | (Optional) Options for logging first VPN tunnel activity to CloudWatch Logs. | <pre>object({<br/>    cloudwatch_log_options = optional(object({<br/>      log_enabled       = optional(bool, false)<br/>      log_group_arn     = optional(string)<br/>      log_output_format = optional(string)<br/>    }))<br/>  })</pre> | `null` | no |
 | <a name="input_tunnel1_phase1_lifetime_seconds"></a> [tunnel1\_phase1\_lifetime\_seconds](#input\_tunnel1\_phase1\_lifetime\_seconds) | (Optional) Lifetime for phase 1 of the IKE negotiation for the first tunnel, in seconds. Valid range is 900-28800. Defaults to 28800. | `number` | `28800` | no |
 | <a name="input_tunnel1_phase2_lifetime_seconds"></a> [tunnel1\_phase2\_lifetime\_seconds](#input\_tunnel1\_phase2\_lifetime\_seconds) | (Optional) Lifetime for phase 2 of the IKE negotiation for the first tunnel, in seconds. Valid range is 900-3600. Defaults to 3600. | `number` | `3600` | no |
@@ -131,14 +219,14 @@ No modules.
 | <a name="input_tunnel2_rekey_margin_time_seconds"></a> [tunnel2\_rekey\_margin\_time\_seconds](#input\_tunnel2\_rekey\_margin\_time\_seconds) | (Optional) Margin time, in seconds, before the phase 2 lifetime expires for the second tunnel, during which AWS performs an IKE rekey. Defaults to 540. | `number` | `540` | no |
 | <a name="input_tunnel2_replay_window_size"></a> [tunnel2\_replay\_window\_size](#input\_tunnel2\_replay\_window\_size) | (Optional) Number of packets in an IKE replay window for the second tunnel. Valid range is 64-2048. Defaults to 1024. | `number` | `1024` | no |
 | <a name="input_tunnel_bandwidth"></a> [tunnel\_bandwidth](#input\_tunnel\_bandwidth) | (Optional) Desired bandwidth specification for the VPN tunnel(s). Valid values are standard \| large. standard supports up to 1.25 Gbps per tunnel; large supports up to 5 Gbps per tunnel. Defaults to standard. | `string` | `"standard"` | no |
-| <a name="input_tunnel_ike_versions"></a> [tunnel\_ike\_versions](#input\_tunnel\_ike\_versions) | (Optional) The IKE versions that are permitted for the VPN tunnels. Valid values are ikev1 \| ikev2. | `list(string)` | <pre>[<br/>  "ikev2"<br/>]</pre> | no |
+| <a name="input_tunnel_ike_versions"></a> [tunnel\_ike\_versions](#input\_tunnel\_ike\_versions) | (Optional) The IKE versions that are permitted for the VPN tunnels. Valid values are ikev1 \| ikev2. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds. | `list(string)` | <pre>[<br/>  "ikev2"<br/>]</pre> | no |
 | <a name="input_tunnel_inside_ip_version"></a> [tunnel\_inside\_ip\_version](#input\_tunnel\_inside\_ip\_version) | (Optional) Whether the VPN tunnel(s) process IPv4 or IPv6 traffic. Valid values are ipv4 \| ipv6. ipv6 requires the VPN connection to also be attached to an EC2 Transit Gateway (managed outside of this module). Defaults to ipv4. | `string` | `"ipv4"` | no |
-| <a name="input_tunnel_phase1_dh_group_numbers"></a> [tunnel\_phase1\_dh\_group\_numbers](#input\_tunnel\_phase1\_dh\_group\_numbers) | (Optional) DH group numbers for Phase 1. Valid values are 2, 14-24. | `list(string)` | <pre>[<br/>  "14",<br/>  "15",<br/>  "16",<br/>  "17",<br/>  "18",<br/>  "19",<br/>  "20",<br/>  "21",<br/>  "22",<br/>  "23",<br/>  "24"<br/>]</pre> | no |
-| <a name="input_tunnel_phase1_encryption_algorithms"></a> [tunnel\_phase1\_encryption\_algorithms](#input\_tunnel\_phase1\_encryption\_algorithms) | (Optional) Encryption algorithms for Phase 1. Valid values are AES128, AES256, AES128-GCM-16, AES256-GCM-16. | `list(string)` | <pre>[<br/>  "AES256",<br/>  "AES256-GCM-16"<br/>]</pre> | no |
-| <a name="input_tunnel_phase1_integrity_algorithms"></a> [tunnel\_phase1\_integrity\_algorithms](#input\_tunnel\_phase1\_integrity\_algorithms) | (Optional) Integrity algorithms for Phase 1. Valid values are SHA1, SHA2-256, SHA2-384, SHA2-512. | `list(string)` | <pre>[<br/>  "SHA2-256",<br/>  "SHA2-384",<br/>  "SHA2-512"<br/>]</pre> | no |
-| <a name="input_tunnel_phase2_dh_group_numbers"></a> [tunnel\_phase2\_dh\_group\_numbers](#input\_tunnel\_phase2\_dh\_group\_numbers) | (Optional) DH group numbers for Phase 2. Valid values are 2, 5, 14-24. | `list(string)` | <pre>[<br/>  "14",<br/>  "15",<br/>  "16",<br/>  "17",<br/>  "18",<br/>  "19",<br/>  "20",<br/>  "21",<br/>  "22",<br/>  "23",<br/>  "24"<br/>]</pre> | no |
-| <a name="input_tunnel_phase2_encryption_algorithms"></a> [tunnel\_phase2\_encryption\_algorithms](#input\_tunnel\_phase2\_encryption\_algorithms) | (Optional) Encryption algorithms for Phase 2. Valid values are AES128, AES256, AES128-GCM-16, AES256-GCM-16. | `list(string)` | <pre>[<br/>  "AES256",<br/>  "AES256-GCM-16"<br/>]</pre> | no |
-| <a name="input_tunnel_phase2_integrity_algorithms"></a> [tunnel\_phase2\_integrity\_algorithms](#input\_tunnel\_phase2\_integrity\_algorithms) | (Optional) Integrity algorithms for Phase 2. Valid values are SHA1, SHA2-256, SHA2-384, SHA2-512. | `list(string)` | <pre>[<br/>  "SHA2-256",<br/>  "SHA2-384",<br/>  "SHA2-512"<br/>]</pre> | no |
+| <a name="input_tunnel_phase1_dh_group_numbers"></a> [tunnel\_phase1\_dh\_group\_numbers](#input\_tunnel\_phase1\_dh\_group\_numbers) | (Optional) DH group numbers for Phase 1. Valid values are 2, 14-24. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds. | `list(string)` | <pre>[<br/>  "14",<br/>  "15",<br/>  "16",<br/>  "17",<br/>  "18",<br/>  "19",<br/>  "20",<br/>  "21",<br/>  "22",<br/>  "23",<br/>  "24"<br/>]</pre> | no |
+| <a name="input_tunnel_phase1_encryption_algorithms"></a> [tunnel\_phase1\_encryption\_algorithms](#input\_tunnel\_phase1\_encryption\_algorithms) | (Optional) Encryption algorithms for Phase 1. Valid values are AES128, AES256, AES128-GCM-16, AES256-GCM-16. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds. | `list(string)` | <pre>[<br/>  "AES256",<br/>  "AES256-GCM-16"<br/>]</pre> | no |
+| <a name="input_tunnel_phase1_integrity_algorithms"></a> [tunnel\_phase1\_integrity\_algorithms](#input\_tunnel\_phase1\_integrity\_algorithms) | (Optional) Integrity algorithms for Phase 1. Valid values are SHA1, SHA2-256, SHA2-384, SHA2-512. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds. | `list(string)` | <pre>[<br/>  "SHA2-256",<br/>  "SHA2-384",<br/>  "SHA2-512"<br/>]</pre> | no |
+| <a name="input_tunnel_phase2_dh_group_numbers"></a> [tunnel\_phase2\_dh\_group\_numbers](#input\_tunnel\_phase2\_dh\_group\_numbers) | (Optional) DH group numbers for Phase 2. Valid values are 2, 5, 14-24. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds. | `list(string)` | <pre>[<br/>  "14",<br/>  "15",<br/>  "16",<br/>  "17",<br/>  "18",<br/>  "19",<br/>  "20",<br/>  "21",<br/>  "22",<br/>  "23",<br/>  "24"<br/>]</pre> | no |
+| <a name="input_tunnel_phase2_encryption_algorithms"></a> [tunnel\_phase2\_encryption\_algorithms](#input\_tunnel\_phase2\_encryption\_algorithms) | (Optional) Encryption algorithms for Phase 2. Valid values are AES128, AES256, AES128-GCM-16, AES256-GCM-16. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds. | `list(string)` | <pre>[<br/>  "AES256",<br/>  "AES256-GCM-16"<br/>]</pre> | no |
+| <a name="input_tunnel_phase2_integrity_algorithms"></a> [tunnel\_phase2\_integrity\_algorithms](#input\_tunnel\_phase2\_integrity\_algorithms) | (Optional) Integrity algorithms for Phase 2. Valid values are SHA1, SHA2-256, SHA2-384, SHA2-512. Non-empty classical proposals shared by both tunnels; does not configure post-quantum additional rounds. | `list(string)` | <pre>[<br/>  "SHA2-256",<br/>  "SHA2-384",<br/>  "SHA2-512"<br/>]</pre> | no |
 | <a name="input_tunnel_startup_action"></a> [tunnel\_startup\_action](#input\_tunnel\_startup\_action) | (Optional) Action to take when establishing the tunnel. Valid values are add \| start. Defaults to add. | `string` | `"add"` | no |
 
 ## Outputs

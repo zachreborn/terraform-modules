@@ -14,18 +14,18 @@ variable "location" {
 
 variable "bandwidth" {
   type        = string
-  description = "(Required) The bandwidth of the connection. Valid values for dedicated connections: 1Gbps, 10Gbps, 100Gbps. Valid values for hosted connections: 50Mbps, 100Mbps, 200Mbps, 300Mbps, 400Mbps, 500Mbps, 1Gbps, 2Gbps, 5Gbps, 10Gbps."
+  description = "(Required) Dedicated connection bandwidth: 1Gbps, 10Gbps, 100Gbps, or 400Gbps. Requesting MACsec requires 10Gbps, 100Gbps, or 400Gbps and capable hardware/location. This resource does not manage hosted connections."
 }
 
 variable "request_macsec" {
   type        = bool
-  description = "(Optional) Request MACsec encryption on the connection. MACsec is available only on dedicated connections. Defaults to false."
+  description = "(Optional) Request MACsec-capable dedicated hardware at creation. Changing this ForceNew flag can replace the circuit; it does not enforce encryption. Defaults to false for provisioning compatibility."
   default     = false
 }
 
 variable "skip_destroy" {
   type        = bool
-  description = "(Optional) Set to true to prevent Terraform from deleting the connection if there are virtual interfaces. The connection may only be deleted when empty."
+  description = "(Optional) Skip AWS deletion when removing the connection from management. Defaults to true. This is not a prevent_destroy replacement guard."
   default     = true
 }
 
@@ -37,7 +37,7 @@ variable "provider_name" {
 
 variable "encryption_mode" {
   type        = string
-  description = "(Optional) The MACsec encryption mode for the connection. Valid values are must_encrypt, should_encrypt, or no_encrypt. Only applicable when request_macsec is true; defaults to AWS's standard behavior when unset."
+  description = "(Optional) MACsec mode: must_encrypt fails closed, should_encrypt permits cleartext fallback, no_encrypt disables encryption. Null leaves the service-reported mode unmanaged. The provider applies mode on update, not initial create; stage keys and peer readiness first. Imported capable circuits need not set request_macsec."
   default     = null
   validation {
     condition     = var.encryption_mode == null || can(index(["must_encrypt", "should_encrypt", "no_encrypt"], var.encryption_mode))

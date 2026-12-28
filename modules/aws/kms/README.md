@@ -62,6 +62,24 @@
 
 ## Usage
 
+### Storage, signing and management TLS (2026-12-19)
+
+Retain `SYMMETRIC_DEFAULT`, `ENCRYPT_DECRYPT` and existing rotation defaults
+for storage; an ARN or encryption flag does not configure management TLS.
+[KMS hybrid endpoint TLS](https://docs.aws.amazon.com/kms/latest/developerguide/pqtls.html)
+requires compatible client/runtime and verified endpoint/partition coverage.
+Released AWS provider builds through 6.75.0 disable ML-KEM by default
+([#572](https://github.com/zachreborn/terraform-modules/issues/572)); installed
+Go alone is not proof and this change sets no global runtime override.
+KMS supports distinct ML-DSA signing and ML-KEM establishment uses, but the
+module allowlist/consumer migration needs a separately reviewed opt-in interface
+([#570](https://github.com/zachreborn/terraform-modules/issues/570)).
+Route53 DNSSEC still requires ECC_NIST_P256/SIGN_VERIFY in us-east-1.
+Prerequisites and caller policy/consumer compatibility remain unchanged;
+these documentation-only notes replace no keys and require no key rollback.
+See [key types](https://docs.aws.amazon.com/kms/latest/developerguide/symmetric-asymmetric.html)
+and [inventory/integration guide](../../../docs/post-quantum-readiness.md).
+
 ### Migration from v7.1 to > v8.0
 
 ```

@@ -73,7 +73,7 @@ output "port_encryption_status" {
 }
 
 output "encryption_mode" {
-  description = "The MACsec encryption mode of the connection."
+  description = "The service-reported MACsec encryption mode; not proof of encrypted traffic, end-to-end confidentiality, or ML-KEM negotiation."
   value       = aws_dx_connection.this.encryption_mode
 }
 

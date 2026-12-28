@@ -62,6 +62,122 @@
 
 ## Usage
 
+## Post-quantum policy migration (major release)
+
+### Prerequisites and boundaries
+
+Provision the VPC/subnets, security groups, target workloads and an ACM certificate before calling this module. Inventory TLS clients and independently inventory encrypted target compatibility; canary the new listener policy before broad rollout. Use OpenTofu or Terraform language compatibility >= 1.3.0 and AWS provider >= 6.0.0. The [released listener schema](https://github.com/hashicorp/terraform-provider-aws/blob/v6.0.0/internal/service/elbv2/listener.go) accepts service policy strings without requiring a provider upgrade.
+
+Omitted or null `listeners[key].ssl_policy` now selects `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09` for ALB HTTPS and NLB TLS. An explicit supported policy wins; the FIPS override is `ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09`. HTTP, TCP passthrough, UDP and GWLB/GENEVE have null module policies and reject explicit policy inputs. For GWLB, supply `port = null` and `protocol = null` in the existing listener object: AWS requires those listener arguments omitted, while GENEVE/6081 belongs on the target group. This introduces no TLS termination or plaintext-target encryption. The existing full `listeners` output and resource/map identities remain unchanged; `listener_ssl_policies` reports configured intent, never negotiated ML-KEM.
+
+The [ALB](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/describe-ssl-policies.html) and [NLB](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/describe-ssl-policies.html) policies support compatible hybrid TLS 1.3 clients and classical fallback (including TLS 1.2). Production PQ support covers commercial, US GovCloud and China Regions; confirm the exact policy is available in the deployment partition/region. Certificate signatures remain classical. Backend policy is service-selected, not this output: standard PQ frontends select `ELBSecurityPolicy-TLS13-1-0-PQ-2025-09`, and FIPS PQ selects `ELBSecurityPolicy-TLS13-1-0-FIPS-PQ-2025-09`, subject to documented listener-policy precedence. Check target TLS/group support independently. The examples deliberately retain a TCP target; it is not encrypted or upgraded by the frontend policy.
+
+### Before / explicit deferral
+
+Pin the previous policy before upgrading the module if clients are not ready. Replace illustrative network IDs/certificate ARN with existing resources and pin the module source to your reviewed release.
+
+```hcl
+module "edge" {
+  source             = "github.com/zachreborn/terraform-modules//modules/aws/lb"
+  name               = "partner-edge"
+  load_balancer_type = "network"
+  internal           = true
+  subnet_mappings    = { a = { subnet_id = "subnet-0123456789abcdef0" } }
+  target_groups = {
+    main = {
+      name         = "partner-targets"
+      port         = 8080
+      protocol     = "TCP"
+      target_type  = "ip"
+      vpc_id       = "vpc-0123456789abcdef0"
+      health_check = {}
+      stickiness   = []
+    }
+  }
+  listeners = {
+    secure = {
+      port            = 443
+      protocol        = "TLS"
+      certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/11111111-1111-1111-1111-111111111111"
+      ssl_policy      = "ELBSecurityPolicy-2016-08"
+      default_action  = { type = "forward", target_group_key = "main" }
+    }
+  }
+}
+```
+
+### After / contextual hybrid preference
+
+```hcl
+module "edge" {
+  source             = "github.com/zachreborn/terraform-modules//modules/aws/lb"
+  name               = "partner-edge"
+  load_balancer_type = "network"
+  internal           = true
+  subnet_mappings    = { a = { subnet_id = "subnet-0123456789abcdef0" } }
+  target_groups = {
+    main = {
+      name         = "partner-targets"
+      port         = 8080
+      protocol     = "TCP"
+      target_type  = "ip"
+      vpc_id       = "vpc-0123456789abcdef0"
+      health_check = {}
+      stickiness   = []
+    }
+  }
+  listeners = {
+    secure = {
+      port            = 443
+      protocol        = "TLS"
+      certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/11111111-1111-1111-1111-111111111111"
+      default_action  = { type = "forward", target_group_key = "main" }
+    }
+  }
+}
+```
+
+### Rollback
+
+ModifyListener updates the policy in place, but removing old protocol/cipher support can reject clients. Observe a canary first and retain the same module address/listener keys. Restore the exact previous supported policy to roll back (shown below for the old API-created default); do not replace certificates or targets as part of rollback.
+
+```hcl
+module "edge" {
+  source             = "github.com/zachreborn/terraform-modules//modules/aws/lb"
+  name               = "partner-edge"
+  load_balancer_type = "network"
+  internal           = true
+  subnet_mappings    = { a = { subnet_id = "subnet-0123456789abcdef0" } }
+  target_groups = {
+    main = {
+      name         = "partner-targets"
+      port         = 8080
+      protocol     = "TCP"
+      target_type  = "ip"
+      vpc_id       = "vpc-0123456789abcdef0"
+      health_check = {}
+      stickiness   = []
+    }
+  }
+  listeners = {
+    secure = {
+      port            = 443
+      protocol        = "TLS"
+      certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/11111111-1111-1111-1111-111111111111"
+      ssl_policy      = "ELBSecurityPolicy-2016-08"
+      default_action  = { type = "forward", target_group_key = "main" }
+    }
+  }
+}
+```
+
+### Verification and design notes
+
+Existing unrelated optional-action/authentication and non-null logging branches have baseline dynamic-block iteration failures tracked in [#582](https://github.com/zachreborn/terraform-modules/issues/582). This policy change preserves those branches and existing tests rather than hiding their failures or broadening scope to repair them. The follow-up contains independent reproduction fixtures; passing PQ/default-policy tests must not be presented as complete coverage of those blocked branches.
+
+Offline native tests verify configured policy/wiring only. Under the approval-gated [central migration and canary procedure](../../../docs/post-quantum-readiness.md), verify a client offers hybrid TLS 1.3 groups, observe the selected group in handshake evidence or `tls_keyexchange` connection/access logs, test classical fallback separately, and separately verify encrypted-target negotiation. TLS version/cipher alone is insufficient. No live AWS session or negotiation is performed by module tests. Keep existing deletion protection, logging choices and other lifecycle defaults unchanged; this is not a storage/signing migration.
+
+
 ### Network Load Balancer with Target Group and Listener
 
 This example creates a Network Load Balancer (NLB) in AWS with associated target groups and listeners. The NLB is configured as internal-facing within the specified VPC private subnets. The target group is configured to use IP targets with TCP protocol on port 52110, with custom health check settings. A TCP listener is created on port 80 that forwards traffic to the target group. The module allows for configuration of cross-zone load balancing, deletion protection, and custom tags.
@@ -74,7 +190,7 @@ module "example_nlb" {
   name                             = "example-nlb"
   internal                         = true
   load_balancer_type               = "network"
-  subnets                          = module.vpc.private_subnet_ids
+  subnet_mappings                  = { for key, id in module.vpc.private_subnet_ids : key => { subnet_id = id } }
   enable_cross_zone_load_balancing = false
   enable_deletion_protection       = false
 
@@ -133,7 +249,7 @@ module "example_alb" {
   name                       = "example-alb"
   internal                   = true
   load_balancer_type         = "application"
-  subnets                    = module.vpc.private_subnet_ids
+  subnet_mappings            = { for key, id in module.vpc.private_subnet_ids : key => { subnet_id = id } }
   security_groups            = [aws_security_group.lb_sg.id]
   enable_deletion_protection = false
 
@@ -209,7 +325,7 @@ _For more examples, please refer to the [Documentation](https://github.com/zachr
 
 | Name | Version |
 | ---- | ------- |
-| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.0.0 |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.3.0 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.0.0 |
 
 ## Providers
@@ -254,7 +370,7 @@ No modules.
 | <a name="input_internal"></a> [internal](#input\_internal) | If true, the LB will be internal | `bool` | `false` | no |
 | <a name="input_ip_address_type"></a> [ip\_address\_type](#input\_ip\_address\_type) | The type of IP addresses used by the subnets for your load balancer | `string` | `"ipv4"` | no |
 | <a name="input_listener_rules"></a> [listener\_rules](#input\_listener\_rules) | Map of listener rule configurations | <pre>map(object({<br/>    listener_key = string<br/>    priority     = optional(number)<br/><br/>    action = object({<br/>      type             = string<br/>      target_group_key = optional(string, "main") # Key into target_groups map; defaults to "main". Ignored when target_group_arn is set.<br/>      target_group_arn = optional(string)         # Explicit target group ARN (e.g. an externally managed target group); takes precedence over target_group_key when set.<br/><br/>      fixed_response = optional(object({<br/>        content_type = string<br/>        message_body = optional(string)<br/>        status_code  = optional(string)<br/>      }))<br/><br/>      redirect = optional(object({<br/>        path        = optional(string)<br/>        host        = optional(string)<br/>        port        = optional(string)<br/>        protocol    = optional(string)<br/>        query       = optional(string)<br/>        status_code = string<br/>      }))<br/>    })<br/><br/>    conditions = list(object({<br/>      host_header = optional(object({<br/>        values = list(string)<br/>      }))<br/><br/>      http_header = optional(map(object({<br/>        http_header_name = string<br/>        values           = list(string)<br/>      })))<br/><br/>      path_pattern = optional(object({<br/>        values = list(string)<br/>      }))<br/><br/>      query_string = optional(map(object({<br/>        key   = optional(string)<br/>        value = string<br/>      })))<br/><br/>      source_ip = optional(object({<br/>        values = list(string)<br/>      }))<br/>    }))<br/>  }))</pre> | `{}` | no |
-| <a name="input_listeners"></a> [listeners](#input\_listeners) | Map of listener configurations | <pre>map(object({<br/>    port            = number<br/>    protocol        = string<br/>    ssl_policy      = optional(string)<br/>    certificate_arn = optional(string)<br/>    alpn_policy     = optional(string)<br/><br/>    authenticate_oidc = optional(object({<br/>      authorization_endpoint = string<br/>      client_id              = string<br/>      client_secret          = string<br/>      issuer                 = string<br/>      token_endpoint         = string<br/>      user_info_endpoint     = string<br/>    }))<br/><br/>    authenticate_cognito = optional(object({<br/>      user_pool_arn       = string<br/>      user_pool_client_id = string<br/>      user_pool_domain    = string<br/>    }))<br/><br/>    mutual_authentication = optional(object({<br/>      mode = string # Only valid field, can be "verify" or "strict"<br/>    }))<br/><br/>    default_action = object({<br/>      type             = string<br/>      target_group_key = optional(string, "main") # Key into target_groups map; defaults to "main". Ignored when target_group_arn is set.<br/>      target_group_arn = optional(string)         # Explicit target group ARN (e.g. an externally managed target group); takes precedence over target_group_key when set.<br/><br/>      fixed_response = optional(object({<br/>        content_type = string<br/>        message_body = optional(string)<br/>        status_code  = optional(string)<br/>      }))<br/><br/>      redirect = optional(object({<br/>        path        = optional(string)<br/>        host        = optional(string)<br/>        port        = optional(string)<br/>        protocol    = optional(string)<br/>        query       = optional(string)<br/>        status_code = string<br/>      }))<br/>    })<br/>  }))</pre> | `{}` | no |
+| <a name="input_listeners"></a> [listeners](#input\_listeners) | Map of listener configurations. Omitted/null ssl\_policy selects ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09 for HTTPS/TLS; supported explicit overrides win. Other protocols must omit ssl\_policy. | <pre>map(object({<br/>    port            = number<br/>    protocol        = string<br/>    ssl_policy      = optional(string)<br/>    certificate_arn = optional(string)<br/>    alpn_policy     = optional(string)<br/><br/>    authenticate_oidc = optional(object({<br/>      authorization_endpoint = string<br/>      client_id              = string<br/>      client_secret          = string<br/>      issuer                 = string<br/>      token_endpoint         = string<br/>      user_info_endpoint     = string<br/>    }))<br/><br/>    authenticate_cognito = optional(object({<br/>      user_pool_arn       = string<br/>      user_pool_client_id = string<br/>      user_pool_domain    = string<br/>    }))<br/><br/>    mutual_authentication = optional(object({<br/>      mode = string # Only valid field, can be "verify" or "strict"<br/>    }))<br/><br/>    default_action = object({<br/>      type             = string<br/>      target_group_key = optional(string, "main") # Key into target_groups map; defaults to "main". Ignored when target_group_arn is set.<br/>      target_group_arn = optional(string)         # Explicit target group ARN (e.g. an externally managed target group); takes precedence over target_group_key when set.<br/><br/>      fixed_response = optional(object({<br/>        content_type = string<br/>        message_body = optional(string)<br/>        status_code  = optional(string)<br/>      }))<br/><br/>      redirect = optional(object({<br/>        path        = optional(string)<br/>        host        = optional(string)<br/>        port        = optional(string)<br/>        protocol    = optional(string)<br/>        query       = optional(string)<br/>        status_code = string<br/>      }))<br/>    })<br/>  }))</pre> | `{}` | no |
 | <a name="input_load_balancer_type"></a> [load\_balancer\_type](#input\_load\_balancer\_type) | Type of load balancer. Valid values are application, gateway, or network | `string` | `"network"` | no |
 | <a name="input_name"></a> [name](#input\_name) | Name of the load balancer | `string` | n/a | yes |
 | <a name="input_preserve_host_header"></a> [preserve\_host\_header](#input\_preserve\_host\_header) | Optional) Whether the Application Load Balancer should preserve the Host header in the HTTP request and send it to the target without any change. Defaults to false. | `bool` | `false` | no |
@@ -273,6 +389,7 @@ No modules.
 | <a name="output_dns_name"></a> [dns\_name](#output\_dns\_name) | The DNS name of the load balancer |
 | <a name="output_id"></a> [id](#output\_id) | The ID of the load balancer |
 | <a name="output_listener_rules"></a> [listener\_rules](#output\_listener\_rules) | Map of listener rules created and their attributes |
+| <a name="output_listener_ssl_policies"></a> [listener\_ssl\_policies](#output\_listener\_ssl\_policies) | Effective configured policy per listener key; null for non-terminating protocols. Not evidence of negotiated hybrid key exchange. |
 | <a name="output_listeners"></a> [listeners](#output\_listeners) | Map of listeners created and their attributes |
 | <a name="output_name"></a> [name](#output\_name) | The name of the load balancer |
 | <a name="output_target_groups"></a> [target\_groups](#output\_target\_groups) | Map of target groups created and their attributes |

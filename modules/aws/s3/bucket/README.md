@@ -62,6 +62,20 @@
 
 ## Usage
 
+### Storage versus endpoint TLS (2026-12-19)
+
+SSE-S3/AES256 and symmetric KMS defaults/rotation stay unchanged. HTTPS
+enforcement is not proof of hybrid KEX; caller-supplied KMS ARNs do not configure
+management transport. Automatic S3 endpoint server support requires compatible
+clients and verified endpoint/partition coverage, and provider binary ML-KEM
+disablement remains [#572](https://github.com/zachreborn/terraform-modules/issues/572).
+Public website HTTP endpoints are not protected merely by bucket encryption.
+Prerequisites remain appropriate bucket/IAM/KMS policies and consuming clients.
+These notes change no resources, storage defaults or constraints; preserve prior
+caller settings for deferral/rollback rather than replacing keys.
+See the [AWS inventory](https://aws.amazon.com/security/post-quantum-cryptography/aws-pq-readiness-confidentiality/)
+and [full inventory/integration guide](../../../../docs/post-quantum-readiness.md).
+
 ### Simple Example
 
 This example creates a bucket with encryption enabled by default, using the 'aws/s3' KMS key managed by AWS. It also has the default of blocking all public access to the bucket and objects. SSL/HTTPS enforcement is enabled by default. There is no bucket policy attached to this bucket.

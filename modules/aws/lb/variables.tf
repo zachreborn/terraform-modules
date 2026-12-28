@@ -223,7 +223,7 @@ variable "target_groups" {
 # Listener Variables
 ###########################
 variable "listeners" {
-  description = "Map of listener configurations"
+  description = "Map of listener configurations. Omitted/null ssl_policy selects ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09 for HTTPS/TLS; supported explicit overrides win. Other protocols must omit ssl_policy."
   type = map(object({
     port            = number
     protocol        = string

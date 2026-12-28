@@ -62,6 +62,27 @@
 
 ## Usage
 
+### Viewer, origin and signing boundaries (2026-12-19)
+
+Compatible TLS 1.3 viewers automatically negotiate hybrid KEX under existing
+CloudFront policies; retain `ssl_minimum_protocol_version = "TLSv1.2_2021"`.
+This is client dependent, with classical fallback, not PQ-only enforcement.
+The independent default viewer protocol `allow-all` can still accept HTTP.
+CloudFront-to-origin hybrid support is listed as coming soon in the
+[AWS readiness inventory](https://aws.amazon.com/security/post-quantum-cryptography/aws-pq-readiness-confidentiality/).
+Existing custom-origin defaults `http-only` and
+`["TLSv1", "TLSv1.1", "TLSv1.2"]` are separate plaintext/classical hardening
+gaps, not PQ-ready settings. They are deliberately unchanged pending
+[#567](https://github.com/zachreborn/terraform-modules/issues/567).
+Signed URLs/cookies, OAC SigV4 and certificate signatures are authentication,
+not ML-KEM key establishment.
+
+Prerequisites remain an appropriate certificate/validated domain, reachable
+origins and compatible actual clients. These documentation-only notes change
+no resources or constraints; preserve the existing caller settings for rollback.
+See [viewer algorithms](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/secure-connections-supported-viewer-protocols-ciphers.html)
+and the [inventory, migration and integration guide](../../../docs/post-quantum-readiness.md).
+
 ### S3 Bucket Website Redirect Example
 
 This example creates a Cloudfront distribution which sets the origin as a publicly accessible S3 bucket website endpoint. The S3 bucket is configured as a 301 redirect for example.com. The Cloudfront distribution listens on HTTPS with an ACM certificate for example.com. The distribution is configured to use the `CachingOptimized` managed cache policy.

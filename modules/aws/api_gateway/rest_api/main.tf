@@ -6,8 +6,9 @@ terraform {
   required_version = ">= 1.3.0"
   required_providers {
     aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.0.0"
+      source = "hashicorp/aws"
+      # REST API security_policy and endpoint_access_mode shipped in AWS 6.53.0.
+      version = ">= 6.53.0"
     }
   }
 }
@@ -16,26 +17,70 @@ terraform {
 # Locals
 ###########################
 locals {
+  # A null API configuration preserves the service's EDGE placement default.
+  api_endpoint_type    = var.endpoint_configuration == null ? "EDGE" : try(var.endpoint_configuration.types[0], "")
+  domain_endpoint_type = try(var.endpoint_configuration_types[0], "")
+  regional_security_policies = [
+    "SecurityPolicy_TLS13_1_3_2025_09",
+    "SecurityPolicy_TLS13_1_3_FIPS_2025_09",
+    "SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09",
+    "SecurityPolicy_TLS13_1_2_FIPS_PQ_2025_09",
+    "SecurityPolicy_TLS13_1_2_FIPS_PFS_PQ_2025_09",
+    "SecurityPolicy_TLS13_1_2_PQ_2025_09",
+    "SecurityPolicy_TLS13_1_2_2021_06",
+  ]
+  edge_security_policies = [
+    "SecurityPolicy_TLS13_2025_EDGE",
+    "SecurityPolicy_TLS12_PFS_2025_EDGE",
+    "SecurityPolicy_TLS12_2018_EDGE",
+  ]
+  effective_rest_api_security_policy = var.rest_api_security_policy != null ? var.rest_api_security_policy : (
+    local.api_endpoint_type == "EDGE" ? "SecurityPolicy_TLS12_PFS_2025_EDGE" : "SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09"
+  )
+  effective_domain_security_policy = var.security_policy != null ? var.security_policy : (
+    var.enable_mtls ? "TLS_1_2" : (
+      local.domain_endpoint_type == "EDGE" ? "SecurityPolicy_TLS12_PFS_2025_EDGE" : "SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09"
+    )
+  )
+  api_enhanced_policy    = can(regex("^SecurityPolicy_", local.effective_rest_api_security_policy))
+  domain_enhanced_policy = can(regex("^SecurityPolicy_", local.effective_domain_security_policy))
+  # Optional (not Computed) provider fields: null removes a previously configured mode.
+  effective_endpoint_access_mode        = local.api_enhanced_policy ? var.endpoint_access_mode : null
+  effective_domain_endpoint_access_mode = local.domain_enhanced_policy ? var.domain_endpoint_access_mode : null
+
+  # Typed inputs own both extensions. Do not let PutRestApi import a conflicting
+  # policy/mode, including reintroducing a mode during enhanced-to-legacy rollback.
+  effective_body = var.body == null ? null : jsonencode(merge(
+    { for key, value in jsondecode(var.body) : key => value
+      if !contains(["x-amazon-apigateway-security-policy", "x-amazon-apigateway-endpoint-access-mode"], key)
+    },
+    { "x-amazon-apigateway-security-policy" = local.effective_rest_api_security_policy },
+    local.api_enhanced_policy ? { "x-amazon-apigateway-endpoint-access-mode" = local.effective_endpoint_access_mode } : {},
+  ))
+
   # Deployment hash for triggering redeployments when configuration changes
   # This ensures the API Gateway is redeployed when any of these configurations change
   deployment_components = {
-    resources             = var.resources
-    methods               = var.methods
-    root_methods          = var.root_methods
-    integrations          = var.integrations
-    root_integrations     = var.root_integrations
-    integration_responses = var.integration_responses
-    models                = var.models
-    request_validators    = var.request_validators
-    authorizers           = var.authorizers
-    gateway_responses     = var.gateway_responses
-    stage_variables       = var.stage_variables
-    stage_description     = var.stage_description
-    stage_cache_enabled   = var.cache_cluster_enabled
-    stage_xray_enabled    = var.xray_tracing_enabled
-    stage_method_settings = var.method_settings
-    stage_access_log      = var.access_log_settings
-    stage_throttle        = var.stage_throttle_settings
+    rest_api_security_policy = local.effective_rest_api_security_policy
+    endpoint_access_mode     = local.effective_endpoint_access_mode
+    body                     = local.effective_body
+    resources                = var.resources
+    methods                  = var.methods
+    root_methods             = var.root_methods
+    integrations             = var.integrations
+    root_integrations        = var.root_integrations
+    integration_responses    = var.integration_responses
+    models                   = var.models
+    request_validators       = var.request_validators
+    authorizers              = var.authorizers
+    gateway_responses        = var.gateway_responses
+    stage_variables          = var.stage_variables
+    stage_description        = var.stage_description
+    stage_cache_enabled      = var.cache_cluster_enabled
+    stage_xray_enabled       = var.xray_tracing_enabled
+    stage_method_settings    = var.method_settings
+    stage_access_log         = var.access_log_settings
+    stage_throttle           = var.stage_throttle_settings
   }
   deployment_hash = sha1(jsonencode(local.deployment_components))
 
@@ -77,7 +122,7 @@ locals {
 resource "aws_api_gateway_rest_api" "this" {
   api_key_source               = var.api_key_source
   binary_media_types           = var.binary_media_types
-  body                         = var.body
+  body                         = local.effective_body
   description                  = var.description
   disable_execute_api_endpoint = var.disable_execute_api_endpoint
   minimum_compression_size     = var.minimum_compression_size
@@ -86,13 +131,33 @@ resource "aws_api_gateway_rest_api" "this" {
   parameters                   = var.parameters
   policy                       = var.policy
   put_rest_api_mode            = var.put_rest_api_mode
-  tags                         = var.tags
+  security_policy              = local.effective_rest_api_security_policy
+  endpoint_access_mode         = local.effective_endpoint_access_mode
+  tags                         = merge(tomap({ Name = var.name }), var.tags)
 
   dynamic "endpoint_configuration" {
     for_each = var.endpoint_configuration != null ? [var.endpoint_configuration] : []
     content {
       types            = endpoint_configuration.value.types
       vpc_endpoint_ids = endpoint_configuration.value.vpc_endpoint_ids
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition = !local.api_enhanced_policy || contains(
+        local.api_endpoint_type == "EDGE" ? local.edge_security_policies : local.regional_security_policies,
+        local.effective_rest_api_security_policy,
+      )
+      error_message = "REST API enhanced security policy must match its endpoint family (EDGE versus REGIONAL/PRIVATE)."
+    }
+    precondition {
+      condition     = local.effective_rest_api_security_policy != "TLS_1_2" || local.api_endpoint_type != "EDGE"
+      error_message = "TLS_1_2 is not a supported legacy policy for an EDGE execute-api endpoint; use TLS_1_0 or an EDGE enhanced policy."
+    }
+    precondition {
+      condition     = local.effective_rest_api_security_policy != "TLS_1_0" || local.api_endpoint_type != "PRIVATE"
+      error_message = "PRIVATE execute-api endpoints require TLS_1_2 or a compatible enhanced security policy."
     }
   }
 }
@@ -402,8 +467,10 @@ resource "aws_api_gateway_domain_name" "this" {
   count = var.domain_name != null ? 1 : 0
 
   domain_name              = var.domain_name
-  regional_certificate_arn = var.certificate_arn
-  security_policy          = var.security_policy
+  certificate_arn          = local.domain_endpoint_type == "EDGE" ? var.certificate_arn : null
+  regional_certificate_arn = local.domain_endpoint_type != "EDGE" ? var.certificate_arn : null
+  security_policy          = local.effective_domain_security_policy
+  endpoint_access_mode     = local.effective_domain_endpoint_access_mode
 
   endpoint_configuration {
     types = var.endpoint_configuration_types
@@ -418,7 +485,7 @@ resource "aws_api_gateway_domain_name" "this" {
     }
   }
 
-  tags = var.tags
+  tags = merge(tomap({ Name = var.name }), var.tags)
 
   lifecycle {
     # Fail closed: without a truststore the domain would otherwise be created without mTLS even though the caller
@@ -426,6 +493,25 @@ resource "aws_api_gateway_domain_name" "this" {
     precondition {
       condition     = !var.enable_mtls || local.mtls_truststore_uri != null
       error_message = "enable_mtls = true requires a truststore. Set bucket_name (optionally with mtls_config.truststore_key) or mtls_config.truststore_uri."
+    }
+    precondition {
+      condition = !local.domain_enhanced_policy || contains(
+        local.domain_endpoint_type == "EDGE" ? local.edge_security_policies : local.regional_security_policies,
+        local.effective_domain_security_policy,
+      )
+      error_message = "Custom-domain enhanced security policy must match its own endpoint family (EDGE versus REGIONAL/PRIVATE), independently of the API."
+    }
+    precondition {
+      condition     = !var.enable_mtls || !local.domain_enhanced_policy
+      error_message = "mTLS custom domains cannot use enhanced security policies; use TLS_1_2 or null for contextual selection."
+    }
+    precondition {
+      condition     = !var.enable_mtls || local.domain_endpoint_type == "REGIONAL"
+      error_message = "mTLS custom domains require a REGIONAL endpoint."
+    }
+    precondition {
+      condition     = local.effective_domain_security_policy != "TLS_1_0" || local.domain_endpoint_type == "EDGE"
+      error_message = "TLS_1_0 custom-domain policy is only supported for EDGE domains; REGIONAL/PRIVATE domains require TLS_1_2 or an enhanced policy."
     }
   }
 }

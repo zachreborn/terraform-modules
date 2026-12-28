@@ -115,3 +115,114 @@ run "overrides_are_honored" {
 # Do NOT weaken these assertions (or any you add) to force a pass. If a `run` block fails,
 # treat it as a signal that the module code has a bug and fix the root cause in main.tf /
 # variables.tf / outputs.tf, then re-run `tofu test` until it passes for the right reason.
+
+# Configuration-only tests: mocked reported values do not prove first-create mode enforcement.
+
+run "default_mode_output" {
+  command = plan
+  variables {
+    name      = "macsec-test"
+    location  = "EqDC2"
+    bandwidth = "10Gbps"
+  }
+
+  assert {
+    condition     = var.encryption_mode == "no_encrypt" && output.encryption_mode == "no_encrypt" && !aws_dx_connection.this.request_macsec
+    error_message = "Default request and explicit no_encrypt configuration remain unchanged."
+  }
+}
+
+run "macsec_10gbps" {
+  command = plan
+  variables {
+    name            = "macsec-test"
+    location        = "EqDC2"
+    bandwidth       = "10Gbps"
+    request_macsec  = true
+    encryption_mode = "should_encrypt"
+  }
+
+  assert {
+    condition     = aws_dx_connection.this.request_macsec && aws_dx_connection.this.bandwidth == "10Gbps" && output.encryption_mode == "should_encrypt"
+    error_message = "Supported MACsec bandwidth and explicit mode must be forwarded unchanged."
+  }
+}
+
+run "macsec_100gbps" {
+  command = plan
+  variables {
+    name            = "macsec-test"
+    location        = "EqDC2"
+    bandwidth       = "100Gbps"
+    request_macsec  = true
+    encryption_mode = "must_encrypt"
+  }
+
+  assert {
+    condition     = aws_dx_connection.this.request_macsec && aws_dx_connection.this.bandwidth == "100Gbps" && output.encryption_mode == "must_encrypt"
+    error_message = "Supported MACsec bandwidth and explicit mode must be forwarded unchanged."
+  }
+}
+
+run "macsec_400gbps" {
+  command = plan
+  variables {
+    name            = "macsec-test"
+    location        = "EqDC2"
+    bandwidth       = "400Gbps"
+    request_macsec  = true
+    encryption_mode = "no_encrypt"
+  }
+
+  assert {
+    condition     = aws_dx_connection.this.request_macsec && aws_dx_connection.this.bandwidth == "400Gbps" && output.encryption_mode == "no_encrypt"
+    error_message = "Supported MACsec bandwidth and explicit mode must be forwarded unchanged."
+  }
+}
+
+run "imported_capable_request_false" {
+  command = plan
+  variables {
+    name            = "macsec-test"
+    location        = "EqDC2"
+    bandwidth       = "10Gbps"
+    request_macsec  = false
+    encryption_mode = "must_encrypt"
+  }
+  override_resource {
+    target = aws_dx_connection.this
+    values = {
+      macsec_capable         = true
+      port_encryption_status = "Encryption Up"
+    }
+  }
+  assert {
+    condition     = !aws_dx_connection.this.request_macsec && output.encryption_mode == "must_encrypt" && output.macsec_capable && output.port_encryption_status == "Encryption Up"
+    error_message = "Imported capable circuits may enforce mode without changing the ForceNew request flag; status outputs retain exact reported values."
+  }
+}
+
+run "all_meaningful_metadata_outputs" {
+  command = plan
+  variables {
+    name      = "macsec-test"
+    location  = "EqDC2"
+    bandwidth = "10Gbps"
+  }
+
+  assert {
+    condition = (
+      output.id == "dxcon-mock1234" &&
+      output.arn == "arn:aws:directconnect:us-east-1:123456789012:dxcon/dxcon-mock1234" &&
+      output.aws_device == "EqDC2-1abc2def" &&
+      output.has_logical_redundancy == "yes" &&
+      output.partner_name == "Example Partner" &&
+      output.port_encryption_status == "Encryption Down" &&
+      output.encryption_mode == "no_encrypt" &&
+      output.macsec_capable == false &&
+      output.owner_account_id == "123456789012" &&
+      output.jumbo_frame_capable == true
+    )
+    error_message = "All outputs must retain exact meaningful metadata, including service-reported mode and status."
+  }
+}

@@ -62,6 +62,28 @@
 
 ## Usage
 
+### SQL, storage and management boundaries (2026-12-19)
+
+This legacy module's engine/version and parameter-group association inputs
+remain unchanged: no automatic engine upgrade or KMS/state refactor is
+performed. Direct PostgreSQL 18 sessions require a compatible engine, TLS 1.3
+client/driver and the **cluster-scoped** `aurora-postgresql18` group; see the
+[parameter-group caller examples](../cluster_parameter_group/README.md).
+MySQL/MariaDB eligibility is engine-line/client dependent, not a generic
+parameter toggle. [RDS Proxy does not support hybrid groups](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/rds-proxy.howitworks.html#rds-proxy-security.pqc)
+([#569](https://github.com/zachreborn/terraform-modules/issues/569)).
+Storage symmetric encryption and management API TLS are separate boundaries.
+
+Prerequisites remain existing subnets/security groups and reviewed engine and
+parameter-group choices. Group attachment/static parameters may need a reboot;
+rollback `ssl_groups` explicitly to `prime256v1:X25519` on the group and test
+new sessions. No resource replacement is intended by these documentation-only
+notes. The pre-existing undeclared `var.tags` and
+`data.aws_caller_identity.current` references are tracked in
+[#571](https://github.com/zachreborn/terraform-modules/issues/571), not hidden as
+a PQ regression. See [Aurora guidance](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraPostgreSQL.Security.html)
+and the [full inventory/engine thresholds/integration guide](../../../../docs/post-quantum-readiness.md).
+
 ```
 module "webapp_prod_db_cluster" {
   source = "github.com/zachreborn/terraform-modules//modules/aws/rds/cluster"
