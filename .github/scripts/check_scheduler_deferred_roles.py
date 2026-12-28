@@ -12,12 +12,8 @@ CASES = {
     "external_null": "target_role_arn must be provided when create_target_role is false.",
     "internal_nonnull": "target_role_arn must be null when create_target_role is true.",
 }
-NULL_ROLE_DIAGNOSTIC = " ".join(
-    (
-        'The argument "target.0.role_arn" is required,',
-        "but no definition was found.",
-    ),
-)
+ROLE_ARG = "target.0.role_arn"
+MISSING_ROLE = f'The argument "{ROLE_ARG}" is required, but no definition was found.'
 
 
 def verify_case(records, name, message):
@@ -59,7 +55,7 @@ def verify_case(records, name, message):
             null_cleanup = (
                 name == "external_null"
                 and diagnostic["summary"] == "Missing required argument"
-                and diagnostic["detail"] == NULL_ROLE_DIAGNOSTIC
+                and diagnostic["detail"] == MISSING_ROLE
             )
             require(expected or null_cleanup, "Unexpected cleanup error")
     require(passed == [f"{name}_plan"], "The independent plan must pass")
