@@ -81,6 +81,26 @@ run "rejects_changeable_for_days_below_3" {
   expect_failures = [var.changeable_for_days]
 }
 
+run "rejects_restore_kms_deletion_window_below_7" {
+  command = plan
+
+  variables {
+    restore_kms_deletion_window_in_days = 6
+  }
+
+  expect_failures = [var.restore_kms_deletion_window_in_days]
+}
+
+run "rejects_restore_kms_deletion_window_above_30" {
+  command = plan
+
+  variables {
+    restore_kms_deletion_window_in_days = 31
+  }
+
+  expect_failures = [var.restore_kms_deletion_window_in_days]
+}
+
 # Do NOT delete, skip, or loosen an `expect_failures` case (or any assertion above) just to
 # make `tofu test` pass. A validation test that unexpectedly fails means either the
 # `validation {}` block in variables.tf has a bug or the test's inputs are wrong — find and

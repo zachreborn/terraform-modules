@@ -118,6 +118,108 @@ locals {
       Resource  = "*"
     }]
   })
+
+  central_backup_role_arns = [
+    "arn:aws:iam::${var.central_account_id}:role${var.central_backup_role_path}${var.central_backup_role_name}",
+    "arn:aws:iam::${var.central_account_id}:role/aws-service-role/backup.amazonaws.com/AWSServiceRoleForBackup",
+  ]
+
+  restore_kms_services = [
+    "backup.${data.aws_region.current.region}.amazonaws.com",
+    "ec2.${data.aws_region.current.region}.amazonaws.com",
+  ]
+
+  restore_kms_key_policy = var.create_restore_vault ? jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "EnableAccountAdministration"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::${local.account_id}:root" }
+        Action    = "kms:*"
+        Resource  = module.restore_kms[0].arn
+      },
+      {
+        Sid       = "AllowBackupAndEC2UseByAccountPrincipals"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action = [
+          "kms:ReEncrypt*",
+          "kms:GenerateDataKey*",
+          "kms:Encrypt",
+          "kms:DescribeKey",
+          "kms:Decrypt"
+        ]
+        Resource = module.restore_kms[0].arn
+        Condition = {
+          StringEquals = {
+            "kms:CallerAccount" = local.account_id
+            "kms:ViaService"    = local.restore_kms_services
+          }
+        }
+      },
+      {
+        Sid       = "AllowBackupAndEC2GrantsByAccountPrincipals"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action    = "kms:CreateGrant"
+        Resource  = module.restore_kms[0].arn
+        Condition = {
+          StringEquals = {
+            "kms:CallerAccount" = local.account_id
+            "kms:ViaService"    = local.restore_kms_services
+          }
+          Bool = {
+            "kms:GrantIsForAWSResource" = "true"
+          }
+        }
+      },
+      {
+        Sid       = "AllowCentralBackupRolesCopyIn"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::${var.central_account_id}:root" }
+        Action = [
+          "kms:ReEncrypt*",
+          "kms:GenerateDataKey*",
+          "kms:Encrypt",
+          "kms:DescribeKey",
+          "kms:Decrypt"
+        ]
+        Resource = module.restore_kms[0].arn
+        Condition = {
+          ArnLike = {
+            "aws:PrincipalArn" = local.central_backup_role_arns
+          }
+        }
+      },
+      {
+        Sid       = "AllowCentralBackupRolesGrants"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::${var.central_account_id}:root" }
+        Action    = "kms:CreateGrant"
+        Resource  = module.restore_kms[0].arn
+        Condition = {
+          ArnLike = {
+            "aws:PrincipalArn" = local.central_backup_role_arns
+          }
+          Bool = {
+            "kms:GrantIsForAWSResource" = "true"
+          }
+        }
+      }
+    ]
+  }) : null
+
+  restore_vault_access_policy = var.create_restore_vault ? jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "AllowCentralAccountCopyIntoRestoreVault"
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::${var.central_account_id}:root" }
+      Action    = "backup:CopyIntoBackupVault"
+      Resource  = aws_backup_vault.restore[0].arn
+    }]
+  }) : null
 }
 
 ###########################
@@ -142,6 +244,43 @@ resource "aws_backup_vault_lock_configuration" "staging" {
 resource "aws_backup_vault_policy" "staging" {
   backup_vault_name = aws_backup_vault.staging.name
   policy            = local.staging_vault_access_policy
+}
+
+###########################
+# Restore Vault
+###########################
+module "restore_kms" {
+  source = "../../aws/kms"
+  count  = var.create_restore_vault ? 1 : 0
+
+  name_prefix             = var.restore_kms_alias_prefix
+  description             = "Encrypts the ${var.restore_vault_name} vault. Shared with the central backup account for copy-back."
+  deletion_window_in_days = var.restore_kms_deletion_window_in_days
+  enable_key_rotation     = true
+  tags                    = var.tags
+}
+
+resource "aws_kms_key_policy" "restore" {
+  count = var.create_restore_vault ? 1 : 0
+
+  key_id = module.restore_kms[0].key_id
+  policy = local.restore_kms_key_policy
+}
+
+resource "aws_backup_vault" "restore" {
+  count = var.create_restore_vault ? 1 : 0
+
+  force_destroy = var.restore_vault_force_destroy
+  kms_key_arn   = module.restore_kms[0].arn
+  name          = var.restore_vault_name
+  tags          = merge(tomap({ Name = var.restore_vault_name }), var.tags)
+}
+
+resource "aws_backup_vault_policy" "restore" {
+  count = var.create_restore_vault ? 1 : 0
+
+  backup_vault_name = aws_backup_vault.restore[0].name
+  policy            = local.restore_vault_access_policy
 }
 
 ###########################

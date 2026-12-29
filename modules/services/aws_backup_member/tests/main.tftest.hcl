@@ -217,3 +217,117 @@ run "ebs_default_encryption_disabled" {
     error_message = "No EBS key or default setting should be managed when disabled."
   }
 }
+
+run "restore_vault" {
+  command = apply
+
+  assert {
+    condition     = aws_backup_vault.restore[0].name == "backup-restore" && output.restore_vault_name == "backup-restore"
+    error_message = "The restore vault should be created by default and named backup-restore."
+  }
+
+  assert {
+    condition     = aws_backup_vault.restore[0].force_destroy == false
+    error_message = "Restore vault force_destroy should default to false."
+  }
+
+  assert {
+    condition     = aws_backup_vault.restore[0].kms_key_arn == module.restore_kms[0].arn && output.restore_kms_key_arn == module.restore_kms[0].arn
+    error_message = "The restore vault should be encrypted with the module's restore key."
+  }
+
+  assert {
+    condition     = module.restore_kms[0].enable_key_rotation && module.restore_kms[0].deletion_window_in_days == 30
+    error_message = "The restore key should rotate and default to a 30-day deletion window."
+  }
+
+  assert {
+    condition     = aws_kms_key_policy.restore[0].key_id == module.restore_kms[0].key_id
+    error_message = "The restore key policy should attach to the restore key."
+  }
+
+  assert {
+    condition     = output.restore_vault_arn == aws_backup_vault.restore[0].arn
+    error_message = "restore_vault_arn output should be the restore vault ARN."
+  }
+
+  assert {
+    condition     = jsondecode(output.restore_vault_policy).Statement[0].Principal.AWS == "arn:aws:iam::222222222222:root" && jsondecode(output.restore_vault_policy).Statement[0].Action == "backup:CopyIntoBackupVault"
+    error_message = "Restore vault policy should grant the central account only backup:CopyIntoBackupVault."
+  }
+
+  assert {
+    condition     = jsondecode(output.restore_vault_policy).Statement[0].Resource == aws_backup_vault.restore[0].arn
+    error_message = "Restore vault policy should be scoped to the restore vault."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_kms_key_policy.restore[0].policy).Statement :
+      toset(s.Condition.ArnLike["aws:PrincipalArn"]) == toset([
+        "arn:aws:iam::222222222222:role/AWSBackupCentralRole",
+        "arn:aws:iam::222222222222:role/aws-service-role/backup.amazonaws.com/AWSServiceRoleForBackup",
+      ]) if s.Principal.AWS == "arn:aws:iam::222222222222:root"
+    ])
+    error_message = "Every central account grant on the restore key should be limited to the central backup roles."
+  }
+
+  assert {
+    condition     = length([for s in jsondecode(aws_kms_key_policy.restore[0].policy).Statement : s if s.Principal.AWS == "arn:aws:iam::222222222222:root"]) == 2
+    error_message = "The restore key policy should grant the central account key use and grant creation."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_kms_key_policy.restore[0].policy).Statement :
+      s.Condition.StringEquals["kms:CallerAccount"] == "111111111111" if s.Principal.AWS == "*"
+    ])
+    error_message = "Wildcard principals on the restore key should be limited to this account."
+  }
+}
+
+run "restore_vault_overrides" {
+  command = apply
+
+  variables {
+    restore_vault_name                  = "copy-back"
+    restore_vault_force_destroy         = true
+    restore_kms_alias_prefix            = "copy-back-key"
+    restore_kms_deletion_window_in_days = 7
+    central_backup_role_name            = "CustomCentralRole"
+    central_backup_role_path            = "/backup/"
+  }
+
+  assert {
+    condition     = aws_backup_vault.restore[0].name == "copy-back" && aws_backup_vault.restore[0].force_destroy
+    error_message = "Restore vault name and force_destroy should pass through."
+  }
+
+  assert {
+    condition     = module.restore_kms[0].alias_name_prefix == "alias/copy-back-key" && module.restore_kms[0].deletion_window_in_days == 7
+    error_message = "Restore key alias prefix and deletion window should pass through."
+  }
+
+  assert {
+    condition     = strcontains(aws_kms_key_policy.restore[0].policy, "arn:aws:iam::222222222222:role/backup/CustomCentralRole")
+    error_message = "The restore key policy should grant the configured central role."
+  }
+}
+
+run "restore_vault_disabled" {
+  command = apply
+
+  variables {
+    create_restore_vault = false
+  }
+
+  assert {
+    condition     = length(module.restore_kms) == 0 && length(aws_kms_key_policy.restore) == 0 && length(aws_backup_vault.restore) == 0 && length(aws_backup_vault_policy.restore) == 0
+    error_message = "No restore vault resources should be created when disabled."
+  }
+
+  assert {
+    condition     = output.restore_vault_arn == null && output.restore_vault_name == null && output.restore_vault_policy == null && output.restore_kms_key_arn == null
+    error_message = "Restore vault outputs should be null when disabled."
+  }
+}
