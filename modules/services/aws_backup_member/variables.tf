@@ -23,7 +23,7 @@ variable "staging_vault_name" {
 
 variable "staging_kms_key_arn" {
   type        = string
-  description = "(Optional) ARN of a customer-managed KMS key to encrypt the staging vault. Defaults to null, which uses the AWS-managed AWS Backup key (aws/backup). Cross-account copies of resource types not fully managed by AWS Backup (such as EBS, EC2, and RDS) require customer-managed keys, so set this when those resources are restored by copying back from the central account."
+  description = "(Optional) ARN of a customer-managed KMS key to encrypt the staging vault. Defaults to null, which uses the AWS-managed AWS Backup key (aws/backup). Cross-account copies of resource types not fully managed by AWS Backup (such as EBS, EC2, and RDS) require customer-managed keys, so with the default key those resources are copied back into the restore vault instead."
   default     = null
 }
 
@@ -67,6 +67,56 @@ variable "changeable_for_days" {
     condition     = var.changeable_for_days >= 3
     error_message = "changeable_for_days must be at least 3 (AWS Backup Vault Lock minimum)."
   }
+}
+
+###########################
+# Restore Vault Variables
+###########################
+
+variable "create_restore_vault" {
+  type        = bool
+  description = "(Optional) Create a vault, encrypted with its own customer-managed KMS key, that receives recovery points copied back from the central account for a restore. The key and vault policies let the central backup account copy in."
+  default     = true
+}
+
+variable "restore_vault_name" {
+  type        = string
+  description = "(Optional) Name of the restore vault. Must differ from staging_vault_name."
+  default     = "backup-restore"
+}
+
+variable "restore_vault_force_destroy" {
+  type        = bool
+  description = "(Optional) Allow Terraform to delete the restore vault even if it contains recovery points."
+  default     = false
+}
+
+variable "restore_kms_alias_prefix" {
+  type        = string
+  description = "(Optional) Alias name prefix for the restore vault's KMS key."
+  default     = "backup-restore"
+}
+
+variable "restore_kms_deletion_window_in_days" {
+  type        = number
+  description = "(Optional) Waiting period, in days, before the restore vault's KMS key is deleted after it is scheduled for deletion. Must be between 7 and 30."
+  default     = 30
+  validation {
+    condition     = var.restore_kms_deletion_window_in_days >= 7 && var.restore_kms_deletion_window_in_days <= 30
+    error_message = "restore_kms_deletion_window_in_days must be between 7 and 30."
+  }
+}
+
+variable "central_backup_role_name" {
+  type        = string
+  description = "(Optional) Name of the IAM role that runs copy-back jobs in the central account. Must match central_backup_role_name in the aws_backup_organization_tiered module. The restore vault's KMS key policy grants this role."
+  default     = "AWSBackupCentralRole"
+}
+
+variable "central_backup_role_path" {
+  type        = string
+  description = "(Optional) Path of the central account's copy-back role. Must match central_backup_role_path in the aws_backup_organization_tiered module."
+  default     = "/"
 }
 
 ###########################
