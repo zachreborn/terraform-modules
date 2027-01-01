@@ -27,7 +27,7 @@ jobs:
       # policy (same convention as actions/checkout in release.yml and
       # warpdotdev/oz-agent-action in the Oz pipeline workflows).
       - name: Run release-please
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           # Default GITHUB_TOKEN: this makes release-please the single
           # publisher. Tags/releases it creates with GITHUB_TOKEN do NOT
